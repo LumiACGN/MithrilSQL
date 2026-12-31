@@ -1,0 +1,86 @@
+pub mod commands;
+pub mod engines;
+pub mod error;
+pub mod fs_scripts;
+pub mod models;
+pub mod state;
+pub mod storage;
+pub mod tunnel;
+
+use std::time::Duration;
+
+use tauri::{Manager, RunEvent};
+
+use state::AppState;
+use storage::SqliteStore;
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            let app_data_dir = app
+                .path()
+                .app_data_dir()
+                .map_err(|e| format!("Failed to resolve app data directory: {e}"))?;
+            let db_path = app_data_dir.join("mithrilsql.db");
+            let sqlite = SqliteStore::open(&db_path)
+                .map_err(|e| format!("Failed to initialize SQLite database: {e}"))?;
+            app.manage(AppState::new(sqlite));
+
+            // Lightweight background idle connection & SSH tunnel reaper (15 min TTL)
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let mut interval = tokio::time::interval(Duration::from_secs(60));
+                loop {
+                    interval.tick().await;
+                    let state = handle.state::<AppState>();
+                    let _ = state.reap_idle_engines(Duration::from_secs(900)).await;
+                }
+            });
+
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            // Connections & Pools
+            commands::connections::list_connections,
+            commands::connections::save_connection,
+            commands::connections::delete_connection,
+            commands::connections::test_connection,
+            commands::connections::disconnect_connection,
+            commands::connections::disconnect_all_connections,
+            // Metadata & Schema Cache
+            commands::metadata::list_databases,
+            commands::metadata::list_tables,
+            commands::metadata::get_table_schema,
+            commands::metadata::get_schema_cache_snapshot,
+            commands::metadata::refresh_schema_cache,
+            // SQL Execution & Cancellation
+            commands::query::execute_query,
+            commands::query::cancel_query,
+            // Local .sql Scripts
+            commands::scripts::list_script_roots,
+            commands::scripts::add_script_root,
+            commands::scripts::remove_script_root,
+            commands::scripts::list_script_tree,
+            commands::scripts::read_script_file,
+            commands::scripts::write_script_file,
+            commands::scripts::create_script_entry,
+            commands::scripts::rename_script_entry,
+            commands::scripts::delete_script_entry,
+            commands::scripts::bind_script_connection,
+            // History & System
+            commands::system::list_query_history,
+            commands::system::clear_query_history,
+            commands::system::get_process_memory_mb,
+        ])
+        .build(tauri::generate_context!())
+        .expect("error while building MithrilSQL");
+
+    app.run(|app_handle, event| {
+        if let RunEvent::Exit = event {
+            let state = app_handle.state::<AppState>();
+            tauri::async_runtime::block_on(state.shutdown_all());
+        }
+    });
+}

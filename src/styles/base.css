@@ -1,0 +1,196 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  * {
+    box-sizing: border-box;
+    border-color: var(--border-subtle);
+  }
+
+  html,
+  body {
+    margin: 0;
+    padding: 0;
+    background-color: var(--bg-app);
+    color: var(--text-primary);
+    font-family:
+      'Inter',
+      -apple-system,
+      BlinkMacSystemFont,
+      'Segoe UI Variable Text',
+      'Segoe UI',
+      'Microsoft YaHei UI',
+      sans-serif;
+    font-size: 13px;
+    line-height: 1.45;
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  button {
+    cursor: pointer;
+  }
+
+  button:disabled {
+    cursor: not-allowed;
+  }
+}
+
+.font-mono-code {
+  font-family:
+    'JetBrains Mono',
+    'Cascadia Code',
+    'Fira Code',
+    Consolas,
+    monospace;
+  font-variant-ligatures: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom ultra-slim scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background-color: var(--scrollbar-thumb);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: var(--scrollbar-thumb-hover);
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* Subtle tactical HUD corner chamfer (disabled cleanly in dark / minimal mode) */
+.hud-chamfer {
+  clip-path: polygon(
+    0 0,
+    calc(100% - 5px) 0,
+    100% 5px,
+    100% 100%,
+    5px 100%,
+    0 calc(100% - 5px)
+  );
+  border-radius: 2px;
+}
+
+[data-decor='minimal'] .hud-chamfer,
+[data-theme='dark'] .hud-chamfer {
+  clip-path: none;
+  border-radius: 6px;
+}
+
+/* Crisp 1px top silver mirror highlight for modals & drawers */
+.hud-panel {
+  box-shadow: var(--surface-highlight);
+}
+
+/* Resizer tracks */
+.splitter-x {
+  position: relative;
+  width: 1px;
+  background-color: var(--border-subtle);
+  cursor: col-resize;
+  z-index: 25;
+  flex-shrink: 0;
+  transition: background-color 120ms ease;
+}
+
+.splitter-x::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -3px;
+  right: -3px;
+}
+
+.splitter-x:hover,
+.splitter-x.is-dragging {
+  background-color: var(--accent);
+}
+
+.splitter-y {
+  position: relative;
+  height: 1px;
+  background-color: var(--border-subtle);
+  cursor: row-resize;
+  z-index: 25;
+  flex-shrink: 0;
+  transition: background-color 120ms ease;
+}
+
+.splitter-y::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -3px;
+  bottom: -3px;
+}
+
+.splitter-y:hover,
+.splitter-y.is-dragging {
+  background-color: var(--accent);
+}
+
+/* Short crisp transitions (150ms transform/opacity only) */
+.fade-enter-active,
+.fade-leave-active {
+  transition: opacity 140ms ease;
+}
+
+.fade-enter-from,
+.fade-leave-to {
+  opacity: 0;
+}
+
+.modal-enter-active,
+.modal-leave-active {
+  transition: opacity 150ms ease, transform 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.modal-enter-from,
+.modal-leave-to {
+  opacity: 0;
+  transform: scale(0.97) translateY(-5px);
+}
+
+/* Subtle DDL highlight helper classes */
+.sql-kw {
+  color: var(--sql-kw);
+  font-weight: 500;
+}
+.sql-type {
+  color: var(--sql-type);
+}
+.sql-fn {
+  color: var(--sql-fn);
+}
+.sql-str {
+  color: var(--sql-str);
+}
+.sql-num {
+  color: var(--sql-num);
+}
+.sql-op {
+  color: var(--sql-op);
+}
+.sql-comment {
+  color: var(--sql-comment);
+  font-style: italic;
+}

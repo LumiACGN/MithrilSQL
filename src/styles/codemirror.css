@@ -1,0 +1,208 @@
+/* CodeMirror 6 visual customization mapped to MithrilSQL three-theme CSS tokens */
+.mithril-cm-host {
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+  background-color: var(--editor-bg);
+}
+
+.mithril-cm-host .cm-editor {
+  height: 100%;
+  background-color: var(--editor-bg);
+  color: var(--text-primary);
+  font-family: 'JetBrains Mono', 'Cascadia Code', 'Fira Code', Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.62;
+  outline: none;
+}
+
+.mithril-cm-host .cm-scroller {
+  overflow: auto;
+  font-family: inherit;
+  line-height: inherit;
+}
+
+.mithril-cm-host .cm-content {
+  padding: 10px 0 18px 0;
+  caret-color: var(--accent);
+}
+
+.mithril-cm-host .cm-line {
+  padding: 0 16px 0 10px;
+}
+
+.mithril-cm-host .cm-gutters {
+  background-color: var(--editor-gutter);
+  color: var(--text-muted);
+  border-right: 1px solid var(--border-subtle);
+  padding-right: 2px;
+  font-size: 11.5px;
+  user-select: none;
+}
+
+.mithril-cm-host .cm-lineNumbers .cm-gutterElement {
+  min-width: 38px;
+  padding: 0 8px 0 8px;
+  text-align: right;
+}
+
+.mithril-cm-host .cm-stmt-gutter {
+  width: 4px;
+  min-width: 4px;
+  padding: 0;
+}
+
+.mithril-cm-host .cm-stmt-marker {
+  width: 2px;
+  height: 100%;
+  margin-left: 1px;
+  background: var(--editor-stmt-bar);
+  border-radius: 1px;
+  opacity: 0.92;
+}
+
+.mithril-cm-host .cm-stmt-marker-selection {
+  background-color: var(--env-dev);
+}
+
+.mithril-cm-host .cm-activeLine {
+  background-color: var(--editor-active-line);
+}
+
+.mithril-cm-host .cm-activeLineGutter {
+  background-color: transparent;
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.mithril-cm-host .cm-selectionBackground,
+.mithril-cm-host ::selection {
+  background-color: var(--editor-selection) !important;
+}
+
+.mithril-cm-host .cm-cursor,
+.mithril-cm-host .cm-dropCursor {
+  border-left: 1.5px solid var(--accent);
+}
+
+.mithril-cm-host .cm-matchingBracket {
+  background-color: var(--accent-soft);
+  color: var(--text-primary) !important;
+  outline: 1px solid var(--border-strong);
+  border-radius: 2px;
+}
+
+/* Autocomplete Tooltip (zero blur, crisp 1px silver highlight) */
+.cm-tooltip.cm-tooltip-autocomplete {
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  box-shadow: var(--shadow-popover);
+  overflow: hidden;
+  padding: 4px;
+  font-family: 'JetBrains Mono', 'Cascadia Code', Consolas, monospace;
+  font-size: 12px;
+  min-width: 260px;
+  max-width: 420px;
+}
+
+.cm-tooltip.cm-tooltip-autocomplete > ul {
+  max-height: 240px;
+}
+
+.cm-tooltip.cm-tooltip-autocomplete > ul > li {
+  padding: 4px 8px;
+  border-radius: 5px;
+  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected] {
+  background-color: var(--accent-soft);
+  color: var(--text-primary);
+}
+
+.cm-tooltip-autocomplete .cm-completionLabel {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cm-tooltip-autocomplete .cm-completionDetail {
+  color: var(--text-muted);
+  font-size: 10.5px;
+  font-style: normal;
+  margin-left: auto;
+  padding-left: 10px;
+}
+
+.cm-tooltip-autocomplete .cm-completionIcon {
+  font-size: 10px;
+  width: 18px;
+  height: 16px;
+  line-height: 16px;
+  text-align: center;
+  border-radius: 3px;
+  padding: 0;
+  opacity: 1;
+  background-color: var(--bg-surface);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.cm-tooltip-autocomplete .cm-completionIcon-class::after,
+.cm-tooltip-autocomplete .cm-completionIcon-type::after {
+  content: 'T';
+  color: var(--sql-fn);
+  font-weight: 600;
+}
+
+.cm-tooltip-autocomplete .cm-completionIcon-property::after {
+  content: 'C';
+  color: var(--sql-kw);
+  font-weight: 600;
+}
+
+.cm-tooltip-autocomplete .cm-completionIcon-namespace::after {
+  content: 'D';
+  color: var(--sql-num);
+  font-weight: 600;
+}
+
+.cm-tooltip-autocomplete .cm-completionIcon-keyword::after {
+  content: 'K';
+  color: var(--sql-op);
+  font-weight: 600;
+}
+
+/* Search panel styling */
+.mithril-cm-host .cm-panels {
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  border-color: var(--border-subtle);
+}
+
+.mithril-cm-host .cm-search {
+  font-size: 12px;
+  padding: 6px 10px;
+}
+
+.mithril-cm-host .cm-textfield {
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: 5px;
+  color: var(--text-primary);
+  padding: 2px 6px;
+}
+
+.mithril-cm-host .cm-button {
+  background-image: none;
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: 5px;
+  color: var(--text-primary);
+  padding: 2px 8px;
+}

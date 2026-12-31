@@ -1,0 +1,37 @@
+pub mod clickhouse;
+pub mod limit;
+pub mod mysql;
+
+use async_trait::async_trait;
+use tokio_util::sync::CancellationToken;
+
+use crate::error::AppResult;
+use crate::models::{
+    ConnectionTestResult, DatabaseInfo, ExecuteQueryRequest, QueryResult, SchemaCacheSnapshot,
+    TableInfo, TableSchema,
+};
+
+pub use clickhouse::ClickHouseEngine;
+pub use mysql::MysqlEngine;
+
+/// Unified engine contract implemented by MySQL (`mysql_async`) and
+/// ClickHouse (HTTP 8123 streaming via `reqwest`).
+#[async_trait]
+pub trait DatabaseEngine: Send + Sync {
+    async fn test_connection(&self) -> AppResult<ConnectionTestResult>;
+    async fn list_databases(&self) -> AppResult<Vec<DatabaseInfo>>;
+    async fn list_tables(&self, database: &str) -> AppResult<Vec<TableInfo>>;
+    async fn get_table_schema(&self, database: &str, table: &str) -> AppResult<TableSchema>;
+    async fn fetch_schema_snapshot(
+        &self,
+        connection_id: &str,
+        target_database: Option<&str>,
+    ) -> AppResult<SchemaCacheSnapshot>;
+    async fn execute_query(
+        &self,
+        req: &ExecuteQueryRequest,
+        cancel_token: CancellationToken,
+    ) -> AppResult<QueryResult>;
+    async fn cancel_query(&self, query_id: &str) -> AppResult<()>;
+    async fn disconnect(&self) -> AppResult<()>;
+}

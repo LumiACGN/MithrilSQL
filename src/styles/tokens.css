@@ -1,0 +1,265 @@
+/* =========================================================================
+ * MithrilSQL Three-Theme Design Tokens
+ * Themes: `mithril` (default · Anime Tactical HUD) | `dark` | `light`
+ * Zero backdrop-filter / heavy glow filters — pure CSS vars & crisp 1px hairlines
+ * ========================================================================= */
+
+/* -------------------------------------------------------------------------
+ * 1. `mithril` — 秘银星穹二次元战术 HUD (Default)
+ * ------------------------------------------------------------------------- */
+:root,
+[data-theme='mithril'] {
+  color-scheme: dark;
+
+  /* Spatial depth surfaces (Starlight Obsidian Navy) */
+  --bg-app: #090d18;
+  --bg-sidebar: #0e1424;
+  --bg-surface: #11192c;
+  --bg-elevated: #141d33;
+  --bg-hover: rgba(125, 211, 252, 0.065);
+  --bg-active: rgba(125, 211, 252, 0.12);
+  --bg-selected: rgba(125, 211, 252, 0.14);
+
+  /* Hairline cool-silver borders */
+  --border-subtle: rgba(165, 210, 255, 0.12);
+  --border-strong: rgba(165, 210, 255, 0.24);
+  --surface-highlight: inset 0 1px 0 rgba(226, 242, 255, 0.16);
+  --prism-gradient: linear-gradient(90deg, #e6eef8 0%, #7dd3fc 50%, #c4b5fd 100%);
+  --emblem-gradient: linear-gradient(135deg, #e0f2fe 0%, #7dd3fc 42%, #c4b5fd 100%);
+
+  /* Typography */
+  --text-primary: #e6eef8;
+  --text-secondary: #a3b3cc;
+  --text-muted: #64748b;
+  --text-inverse: #07101f;
+
+  /* Brand Accent (Mithril Ice-Blue + Star-Crystal Violet) */
+  --accent: #7dd3fc;
+  --accent-hover: #93ddff;
+  --accent-secondary: #c4b5fd;
+  --accent-soft: rgba(125, 211, 252, 0.14);
+  --accent-violet-soft: rgba(196, 181, 253, 0.14);
+  --btn-run-bg: #0ea5e9;
+  --btn-run-hover: #38bdf8;
+  --btn-run-ring: inset 0 1px 0 rgba(226, 242, 255, 0.38);
+
+  /* Editor */
+  --editor-bg: #090d18;
+  --editor-gutter: #0c1220;
+  --editor-active-line: rgba(125, 211, 252, 0.055);
+  --editor-selection: rgba(125, 211, 252, 0.2);
+  --editor-stmt-bar: #7dd3fc;
+
+  /* Data grid */
+  --grid-header-bg: #0e1424;
+  --grid-idx-bg: #0e1424;
+  --grid-row-alt: rgba(165, 210, 255, 0.02);
+  --grid-row-hover: rgba(125, 211, 252, 0.075);
+  --grid-cell-ring: #7dd3fc;
+  --grid-null-bg: rgba(148, 163, 184, 0.12);
+  --grid-null-fg: #6b7c96;
+
+  /* SQL Star-Crystal Syntax Palette */
+  --sql-kw: #7dd3fc;
+  --sql-type: #93c5fd;
+  --sql-fn: #c4b5fd;
+  --sql-str: #6ee7b7;
+  --sql-num: #fde68a;
+  --sql-op: #f9a8d4;
+  --sql-comment: #64748b;
+  --sql-ident: #e2ecfb;
+
+  /* Scrollbars */
+  --scrollbar-thumb: rgba(165, 210, 255, 0.18);
+  --scrollbar-thumb-hover: rgba(125, 211, 252, 0.36);
+
+  /* Lightweight crisp shadows (no heavy blurred glow) */
+  --shadow-popover: 0 12px 28px rgba(3, 7, 18, 0.56), inset 0 1px 0 rgba(226, 242, 255, 0.14);
+  --shadow-modal: 0 20px 48px rgba(3, 7, 18, 0.7), inset 0 1px 0 rgba(226, 242, 255, 0.16);
+  --backdrop: rgba(5, 8, 16, 0.72);
+
+  /* Engine & Environment Isolation Colors */
+  --engine-mysql: #3b82f6;
+  --engine-mysql-soft: rgba(59, 130, 246, 0.14);
+  --engine-clickhouse: #f59e0b;
+  --engine-clickhouse-soft: rgba(245, 158, 11, 0.14);
+
+  --env-prod: #f43f5e;
+  --env-prod-soft: rgba(244, 63, 94, 0.16);
+  --env-bi: #f59e0b;
+  --env-bi-soft: rgba(245, 158, 11, 0.15);
+  --env-staging: #fb923c;
+  --env-staging-soft: rgba(251, 146, 60, 0.15);
+  --env-test: #a78bfa;
+  --env-test-soft: rgba(167, 139, 250, 0.16);
+  --env-dev: #34d399;
+  --env-dev-soft: rgba(52, 211, 153, 0.15);
+  --env-local: #38bdf8;
+  --env-local-soft: rgba(56, 189, 248, 0.15);
+}
+
+/* -------------------------------------------------------------------------
+ * 2. `dark` — 夜影极简暗色 (Neutral Graphite Focus)
+ * ------------------------------------------------------------------------- */
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  --bg-app: #0d0e11;
+  --bg-sidebar: #14161a;
+  --bg-surface: #171a20;
+  --bg-elevated: #1c1f26;
+  --bg-hover: rgba(255, 255, 255, 0.05);
+  --bg-active: rgba(255, 255, 255, 0.09);
+  --bg-selected: rgba(96, 165, 250, 0.15);
+
+  --border-subtle: rgba(255, 255, 255, 0.075);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --surface-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --prism-gradient: linear-gradient(90deg, #60a5fa 0%, #60a5fa 100%);
+  --emblem-gradient: linear-gradient(135deg, #4b5563 0%, #374151 100%);
+
+  --text-primary: #e5e7eb;
+  --text-secondary: #9ca3af;
+  --text-muted: #6b7280;
+  --text-inverse: #0d0e11;
+
+  --accent: #60a5fa;
+  --accent-hover: #7cb6fc;
+  --accent-secondary: #9ca3af;
+  --accent-soft: rgba(96, 165, 250, 0.14);
+  --accent-violet-soft: rgba(156, 163, 175, 0.12);
+  --btn-run-bg: #10a37f;
+  --btn-run-hover: #14b890;
+  --btn-run-ring: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+
+  --editor-bg: #0d0e11;
+  --editor-gutter: #111317;
+  --editor-active-line: rgba(255, 255, 255, 0.03);
+  --editor-selection: rgba(96, 165, 250, 0.22);
+  --editor-stmt-bar: #60a5fa;
+
+  --grid-header-bg: #14161a;
+  --grid-idx-bg: #14161a;
+  --grid-row-alt: rgba(255, 255, 255, 0.015);
+  --grid-row-hover: rgba(255, 255, 255, 0.045);
+  --grid-cell-ring: #60a5fa;
+  --grid-null-bg: rgba(156, 163, 175, 0.12);
+  --grid-null-fg: #6b7280;
+
+  --sql-kw: #60a5fa;
+  --sql-type: #7dd3fc;
+  --sql-fn: #a5b4fc;
+  --sql-str: #6ee7b7;
+  --sql-num: #fbbf24;
+  --sql-op: #9ca3af;
+  --sql-comment: #6b7280;
+  --sql-ident: #d1d5db;
+
+  --scrollbar-thumb: rgba(156, 163, 175, 0.2);
+  --scrollbar-thumb-hover: rgba(156, 163, 175, 0.36);
+
+  --shadow-popover: 0 12px 28px rgba(0, 0, 0, 0.56);
+  --shadow-modal: 0 20px 48px rgba(0, 0, 0, 0.68);
+  --backdrop: rgba(0, 0, 0, 0.68);
+
+  --engine-mysql: #3b82f6;
+  --engine-mysql-soft: rgba(59, 130, 246, 0.14);
+  --engine-clickhouse: #f59e0b;
+  --engine-clickhouse-soft: rgba(245, 158, 11, 0.14);
+
+  --env-prod: #f43f5e;
+  --env-prod-soft: rgba(244, 63, 94, 0.15);
+  --env-bi: #f59e0b;
+  --env-bi-soft: rgba(245, 158, 11, 0.14);
+  --env-staging: #fb923c;
+  --env-staging-soft: rgba(251, 146, 60, 0.14);
+  --env-test: #a78bfa;
+  --env-test-soft: rgba(167, 139, 250, 0.15);
+  --env-dev: #34d399;
+  --env-dev-soft: rgba(52, 211, 153, 0.14);
+  --env-local: #38bdf8;
+  --env-local-soft: rgba(56, 189, 248, 0.14);
+}
+
+/* -------------------------------------------------------------------------
+ * 3. `light` — 蔚蓝学园 / 铂银浅色 (Crisp Daylight Tech)
+ * ------------------------------------------------------------------------- */
+[data-theme='light'] {
+  color-scheme: light;
+
+  --bg-app: #f6f9fc;
+  --bg-sidebar: #edf3f9;
+  --bg-surface: #ffffff;
+  --bg-elevated: #e8f0f8;
+  --bg-hover: rgba(2, 132, 199, 0.06);
+  --bg-active: rgba(2, 132, 199, 0.11);
+  --bg-selected: rgba(2, 132, 199, 0.12);
+
+  --border-subtle: #dce6f2;
+  --border-strong: #bfd0e4;
+  --surface-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --prism-gradient: linear-gradient(90deg, #0284c7 0%, #38bdf8 55%, #8b5cf6 100%);
+  --emblem-gradient: linear-gradient(135deg, #0284c7 0%, #38bdf8 60%, #818cf8 100%);
+
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #7c8da3;
+  --text-inverse: #ffffff;
+
+  --accent: #0284c7;
+  --accent-hover: #0369a1;
+  --accent-secondary: #7c3aed;
+  --accent-soft: rgba(2, 132, 199, 0.11);
+  --accent-violet-soft: rgba(124, 58, 237, 0.1);
+  --btn-run-bg: #0284c7;
+  --btn-run-hover: #0369a1;
+  --btn-run-ring: inset 0 1px 0 rgba(255, 255, 255, 0.3);
+
+  --editor-bg: #ffffff;
+  --editor-gutter: #f2f6fb;
+  --editor-active-line: rgba(56, 189, 248, 0.075);
+  --editor-selection: rgba(56, 189, 248, 0.24);
+  --editor-stmt-bar: #0284c7;
+
+  --grid-header-bg: #edf3f9;
+  --grid-idx-bg: #edf3f9;
+  --grid-row-alt: rgba(15, 23, 42, 0.015);
+  --grid-row-hover: rgba(56, 189, 248, 0.09);
+  --grid-cell-ring: #0284c7;
+  --grid-null-bg: rgba(100, 116, 139, 0.11);
+  --grid-null-fg: #64748b;
+
+  --sql-kw: #0284c7;
+  --sql-type: #0369a1;
+  --sql-fn: #7c3aed;
+  --sql-str: #059669;
+  --sql-num: #d97706;
+  --sql-op: #db2777;
+  --sql-comment: #64748b;
+  --sql-ident: #0f172a;
+
+  --scrollbar-thumb: rgba(100, 116, 139, 0.26);
+  --scrollbar-thumb-hover: rgba(2, 132, 199, 0.45);
+
+  --shadow-popover: 0 10px 26px rgba(15, 23, 42, 0.11), 0 0 0 1px #dce6f2;
+  --shadow-modal: 0 18px 42px rgba(15, 23, 42, 0.15), 0 0 0 1px #dce6f2;
+  --backdrop: rgba(15, 23, 42, 0.32);
+
+  --engine-mysql: #2563eb;
+  --engine-mysql-soft: rgba(37, 99, 235, 0.11);
+  --engine-clickhouse: #d97706;
+  --engine-clickhouse-soft: rgba(217, 119, 6, 0.12);
+
+  --env-prod: #e11d48;
+  --env-prod-soft: rgba(225, 29, 72, 0.11);
+  --env-bi: #d97706;
+  --env-bi-soft: rgba(217, 119, 6, 0.12);
+  --env-staging: #ea580c;
+  --env-staging-soft: rgba(234, 88, 12, 0.11);
+  --env-test: #7c3aed;
+  --env-test-soft: rgba(124, 58, 237, 0.11);
+  --env-dev: #059669;
+  --env-dev-soft: rgba(5, 150, 105, 0.11);
+  --env-local: #0284c7;
+  --env-local-soft: rgba(2, 132, 199, 0.11);
+}

@@ -1,0 +1,49 @@
+[package]
+name = "mithrilsql"
+version = "0.1.0"
+description = "Ultra-lightweight MySQL & ClickHouse desktop SQL client"
+edition = "2021"
+rust-version = "1.77"
+
+[lib]
+name = "mithrilsql_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+
+# Async runtime & utilities
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "io-util"] }
+tokio-util = "0.7"
+futures-util = "0.3"
+async-trait = "0.1"
+
+# Serialization, errors, identifiers & time
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+thiserror = "2"
+uuid = { version = "1", features = ["v4"] }
+chrono = { version = "0.4", features = ["serde"] }
+
+# Database drivers & SSH tunneling (pure Rust TLS/crypto — zero OpenSSL dependency on Windows)
+mysql_async = { version = "0.34", default-features = false, features = ["default-rustls"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "gzip"] }
+russh = { version = "0.67", default-features = false, features = ["aws-lc-rs", "flate2", "cipher-aes-cbc", "cipher-aes-ctr", "cipher-aes-gcm", "kex-dh", "kex-ecdh", "key-ecdsa", "key-rsa", "key-encryption", "hash-sha1"] }
+
+# Local metadata, schema cache & OS credential manager
+rusqlite = { version = "0.32", features = ["bundled"] }
+keyring = { version = "3", features = ["windows-native", "apple-native", "sync-secret-service"] }
+
+# Minimal RSS process memory reporting
+sysinfo = { version = "0.33", default-features = false, features = ["system"] }
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

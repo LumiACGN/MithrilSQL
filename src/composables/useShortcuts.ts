@@ -1,0 +1,108 @@
+import { onBeforeUnmount, onMounted } from 'vue';
+import { useUiStore } from '@/stores/ui';
+import { useWorkspaceStore } from '@/stores/workspace';
+import { extractStatementAtCursor } from '@/utils/sqlStatement';
+
+/**
+ * Single centralized global keyboard shortcut handler.
+ * Priority for Esc: cancel active query -> confirm dialog -> palette -> history -> modal -> cell inspector.
+ */
+export function useShortcuts() {
+  const ui = useUiStore();
+  const workspace = useWorkspaceStore();
+
+  function onKeyDown(e: KeyboardEvent) {
+    const mod = e.ctrlKey || e.metaKey;
+    const key = e.key.toLowerCase();
+
+    if (mod && key === 'k') {
+      e.preventDefault();
+      ui.commandPaletteOpen = !ui.commandPaletteOpen;
+      return;
+    }
+
+    if (mod && key === 'h') {
+      e.preventDefault();
+      ui.historyModalOpen = !ui.historyModalOpen;
+      return;
+    }
+
+    if (mod && key === 'b') {
+      e.preventDefault();
+      ui.toggleSidebar();
+      return;
+    }
+
+    if (mod && key === 't') {
+      e.preventDefault();
+      workspace.createQueryTab();
+      return;
+    }
+
+    if (mod && key === 'w') {
+      e.preventDefault();
+      workspace.closeActiveTab();
+      return;
+    }
+
+    if (mod && key === 's') {
+      e.preventDefault();
+      void workspace.saveActiveScript();
+      return;
+    }
+
+    if (mod && e.key === 'Enter') {
+      // If CodeMirror has focus, its Prec.highest keymap executes the cursor statement block directly.
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('.cm-editor')) return;
+      const tab = workspace.activeQueryTab;
+      if (tab) {
+        e.preventDefault();
+        const stmt = extractStatementAtCursor(tab.sql, 0, 0) || tab.sql;
+        void workspace.executeQuery(tab.id, stmt);
+      }
+      return;
+    }
+
+    if (e.key === 'Escape') {
+      const qTab = workspace.activeQueryTab;
+      if (qTab?.isRunning) {
+        e.preventDefault();
+        void workspace.cancelActiveQuery();
+        return;
+      }
+      if (ui.confirmDialog.open) {
+        e.preventDefault();
+        ui.closeConfirm(false);
+        return;
+      }
+      if (ui.commandPaletteOpen) {
+        e.preventDefault();
+        ui.commandPaletteOpen = false;
+        return;
+      }
+      if (ui.historyModalOpen) {
+        e.preventDefault();
+        ui.historyModalOpen = false;
+        return;
+      }
+      if (ui.connectionModalOpen) {
+        e.preventDefault();
+        ui.closeConnectionModal();
+        return;
+      }
+      if (qTab?.inspectorOpen) {
+        e.preventDefault();
+        qTab.inspectorOpen = false;
+      }
+    }
+  }
+
+  onMounted(() => {
+    window.addEventListener('keydown', onKeyDown);
+  });
+
+  onBeforeUnmount(() => {
+    window.removeEventListener('keydown', onKeyDown);
+  });
+}

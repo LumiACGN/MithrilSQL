@@ -1,0 +1,42 @@
+# Dependencies & build outputs
+node_modules/
+.pnpm-store/
+dist/
+dist-ssr/
+.vite/
+src-tauri/target/
+src-tauri/gen/schemas/
+*.pdb
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# Local dev & temporary files
+app-icon*.png
+docs/prototype*.html
+.env
+.env.*
+*.local
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Runtime databases & local SQL scripts
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.sql
+
+# Release staging artifacts (never commit binaries/installers)
+*.exe
+*.msi
+*.zip
+release-artifacts/
+
+# Retain lockfiles for reproducible builds:
+# !pnpm-lock.yaml
+# !src-tauri/Cargo.lock

@@ -1,0 +1,407 @@
+import { invoke } from '@tauri-apps/api/core';
+import type {
+  AppError,
+  ConnectionConfig,
+  ConnectionTestResult,
+  DatabaseInfo,
+  ExecuteQueryRequest,
+  QueryHistoryEntry,
+  QueryResult,
+  SaveConnectionRequest,
+  SchemaCacheSnapshot,
+  ScriptBinding,
+  ScriptNode,
+  ScriptRoot,
+  TableInfo,
+  TableSchema,
+} from '@/types/ipc';
+import {
+  MOCK_CONNECTIONS,
+  MOCK_DATABASES,
+  MOCK_SCRIPT_CONTENTS,
+  MOCK_SCRIPT_TREE,
+  MOCK_TABLES,
+  createMockQueryResult,
+  createMockSchemaSnapshot,
+  getMockSchema,
+} from './mockData';
+
+/** Detect whether we are running inside a Tauri v2 WebView shell. */
+export function isTauriRuntime(): boolean {
+  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+}
+
+// Browser-only mock state (used solely when `!isTauriRuntime()`)
+const mockConnections: ConnectionConfig[] = MOCK_CONNECTIONS.map((c) => ({ ...c }));
+const mockScriptRoots: ScriptRoot[] = [
+  { id: 'mock-root', name: 'demo-scripts', path: '/demo-scripts' },
+];
+const mockScriptTree: ScriptNode[] = JSON.parse(JSON.stringify(MOCK_SCRIPT_TREE)) as ScriptNode[];
+const mockScriptFiles: Record<string, string> = { ...MOCK_SCRIPT_CONTENTS };
+const mockHistory: QueryHistoryEntry[] = [];
+const pendingMockCancels = new Map<string, () => void>();
+
+/**
+ * Inside Tauri runtime, always talk directly to Rust IPC and surface real errors.
+ * Outside Tauri (browser `pnpm dev` preview), route to interactive in-memory mocks.
+ */
+async function callLive<T>(
+  cmd: string,
+  args: Record<string, unknown> | undefined,
+  browserMock: () => Promise<T> | T,
+): Promise<T> {
+  if (!isTauriRuntime()) {
+    return browserMock();
+  }
+  return invoke<T>(cmd, args);
+}
+
+// ---------------------------------------------------------------------------
+// Connections
+// ---------------------------------------------------------------------------
+
+export async function apiListConnections(): Promise<ConnectionConfig[]> {
+  return callLive('list_connections', undefined, () =>
+    mockConnections.map((c) => ({ ...c })),
+  );
+}
+
+export async function apiSaveConnection(req: SaveConnectionRequest): Promise<ConnectionConfig> {
+  return callLive('save_connection', { req }, () => {
+    const existingIdx = req.id ? mockConnections.findIndex((c) => c.id === req.id) : -1;
+    const saved: ConnectionConfig = {
+      id: existingIdx >= 0 ? mockConnections[existingIdx]!.id : `conn-${Date.now()}`,
+      name: req.name,
+      engine: req.engine,
+      env: req.env,
+      color: req.color,
+      host: req.host,
+      port: req.port,
+      username: req.username,
+      defaultDatabase: req.defaultDatabase,
+      useTls: req.useTls,
+      hasPassword: Boolean(req.password) || (existingIdx >= 0 ? mockConnections[existingIdx]!.hasPassword : false),
+      ssh: req.ssh,
+      readOnlyGuard: req.readOnlyGuard,
+      sortOrder: req.sortOrder ?? mockConnections.length + 1,
+    };
+    if (existingIdx >= 0) {
+      mockConnections[existingIdx] = saved;
+    } else {
+      mockConnections.push(saved);
+    }
+    return { ...saved };
+  });
+}
+
+export async function apiDeleteConnection(connectionId: string): Promise<void> {
+  return callLive('delete_connection', { connectionId }, () => {
+    const idx = mockConnections.findIndex((c) => c.id === connectionId);
+    if (idx >= 0) mockConnections.splice(idx, 1);
+  });
+}
+
+export async function apiTestConnection(req: SaveConnectionRequest): Promise<ConnectionTestResult> {
+  return callLive('test_connection', { req }, async () => {
+    await new Promise((r) => setTimeout(r, 260));
+    const version = req.engine === 'clickhouse' ? 'ClickHouse 24.3.2 (HTTP 8123)' : 'MySQL 8.0.36';
+    return {
+      ok: true,
+      latencyMs: 14 + Math.floor(Math.random() * 24),
+      serverVersion: version,
+      message: `Mock 连通性验证成功 · ${req.host}:${req.port}`,
+    };
+  });
+}
+
+export async function apiDisconnectConnection(connectionId: string): Promise<void> {
+  return callLive('disconnect_connection', { connectionId }, () => undefined);
+}
+
+export async function apiDisconnectAllConnections(): Promise<void> {
+  return callLive('disconnect_all_connections', undefined, () => undefined);
+}
+
+// ---------------------------------------------------------------------------
+// Metadata & Schema Cache (0ms SQLite snapshot + background refresh)
+// ---------------------------------------------------------------------------
+
+export async function apiListDatabases(
+  connectionId: string,
+  forceRefresh = false,
+): Promise<DatabaseInfo[]> {
+  return callLive('list_databases', { connectionId, forceRefresh }, () => {
+    return MOCK_DATABASES[connectionId] ?? [{ name: 'default', charset: null, tableCount: 0 }];
+  });
+}
+
+export async function apiListTables(
+  connectionId: string,
+  database: string,
+  forceRefresh = false,
+): Promise<TableInfo[]> {
+  return callLive('list_tables', { connectionId, database, forceRefresh }, () => {
+    return MOCK_TABLES[`${connectionId}::${database}`] ?? [];
+  });
+}
+
+export async function apiGetTableSchema(
+  connectionId: string,
+  database: string,
+  table: string,
+): Promise<TableSchema> {
+  return callLive('get_table_schema', { connectionId, database, table }, () =>
+    getMockSchema(database, table),
+  );
+}
+
+export async function apiGetSchemaCacheSnapshot(
+  connectionId: string,
+): Promise<SchemaCacheSnapshot | null> {
+  return callLive('get_schema_cache_snapshot', { connectionId }, () =>
+    createMockSchemaSnapshot(connectionId),
+  );
+}
+
+export async function apiRefreshSchemaCache(
+  connectionId: string,
+  database?: string | null,
+): Promise<void> {
+  return callLive('refresh_schema_cache', { connectionId, database: database ?? null }, () => undefined);
+}
+
+// ---------------------------------------------------------------------------
+// Query Execution & Cancellation
+// ---------------------------------------------------------------------------
+
+export async function apiExecuteQuery(req: ExecuteQueryRequest): Promise<QueryResult> {
+  return callLive('execute_query', { req }, () => {
+    const isSlow = /--\s*slow/i.test(req.sql);
+    const delayMs = isSlow ? 6000 : 180 + Math.floor(Math.random() * 140);
+
+    return new Promise<QueryResult>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        pendingMockCancels.delete(req.queryId);
+        const res = createMockQueryResult(req.connectionId, req.queryId, req.limit, req.sql);
+        mockHistory.unshift({
+          id: req.queryId,
+          connectionId: req.connectionId,
+          database: req.database,
+          sql: req.sql,
+          elapsedMs: res.stats.elapsedMs,
+          rowCount: res.stats.rowCount,
+          status: 'ok',
+          errorMessage: null,
+          executedAt: Date.now(),
+        });
+        resolve(res);
+      }, delayMs);
+
+      pendingMockCancels.set(req.queryId, () => {
+        clearTimeout(timer);
+        pendingMockCancels.delete(req.queryId);
+        mockHistory.unshift({
+          id: req.queryId,
+          connectionId: req.connectionId,
+          database: req.database,
+          sql: req.sql,
+          elapsedMs: 0,
+          rowCount: null,
+          status: 'cancelled',
+          errorMessage: '查询已中止 (KILL QUERY)',
+          executedAt: Date.now(),
+        });
+        const err: AppError = {
+          code: 'cancelled',
+          message: '查询已中止 (KILL QUERY)',
+          detail: null,
+        };
+        reject(err);
+      });
+    });
+  });
+}
+
+export async function apiCancelQuery(queryId: string): Promise<boolean> {
+  if (isTauriRuntime()) {
+    return invoke<boolean>('cancel_query', { queryId });
+  }
+  const cancelLocal = pendingMockCancels.get(queryId);
+  if (cancelLocal) {
+    cancelLocal();
+    return true;
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------------------
+// Local .sql Script Filesystem
+// ---------------------------------------------------------------------------
+
+export async function apiListScriptRoots(): Promise<ScriptRoot[]> {
+  return callLive('list_script_roots', undefined, () => [...mockScriptRoots]);
+}
+
+export async function apiAddScriptRoot(path: string, name?: string | null): Promise<ScriptRoot> {
+  return callLive('add_script_root', { path, name: name ?? null }, () => {
+    const clean = path.replace(/\\/g, '/').replace(/\/+$/, '');
+    const root: ScriptRoot = {
+      id: `root-${Date.now()}`,
+      name: name?.trim() || clean.split('/').pop() || clean,
+      path: clean,
+    };
+    mockScriptRoots.push(root);
+    return root;
+  });
+}
+
+export async function apiRemoveScriptRoot(rootId: string): Promise<void> {
+  return callLive('remove_script_root', { rootId }, () => {
+    const idx = mockScriptRoots.findIndex((r) => r.id === rootId);
+    if (idx >= 0) mockScriptRoots.splice(idx, 1);
+  });
+}
+
+export async function apiListScriptTree(): Promise<ScriptNode[]> {
+  return callLive('list_script_tree', undefined, () => [
+    {
+      name: 'demo-scripts',
+      path: '/demo-scripts',
+      kind: 'directory',
+      binding: null,
+      children: mockScriptTree,
+    },
+  ]);
+}
+
+export async function apiReadScriptFile(path: string): Promise<string> {
+  return callLive('read_script_file', { path }, () => mockScriptFiles[path] ?? '');
+}
+
+export async function apiWriteScriptFile(path: string, content: string): Promise<void> {
+  return callLive('write_script_file', { path, content }, () => {
+    mockScriptFiles[path] = content;
+  });
+}
+
+function findNodeMut(nodes: ScriptNode[], targetPath: string): ScriptNode | null {
+  for (const n of nodes) {
+    if (n.path === targetPath) return n;
+    if (n.kind === 'directory') {
+      const hit = findNodeMut(n.children as ScriptNode[], targetPath);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
+export async function apiCreateScriptEntry(
+  parentDir: string,
+  name: string,
+  isDir: boolean,
+): Promise<ScriptNode> {
+  return callLive('create_script_entry', { parentDir, name, isDir }, () => {
+    const cleanName = !isDir && !name.toLowerCase().endsWith('.sql') ? `${name}.sql` : name;
+    const node: ScriptNode = {
+      name: cleanName,
+      path: `${parentDir.replace(/\/+$/, '')}/${cleanName}`,
+      kind: isDir ? 'directory' : 'file',
+      binding: null,
+      children: [],
+    };
+    const parent =
+      parentDir === '/demo-scripts' ? null : findNodeMut(mockScriptTree, parentDir);
+    if (parent) {
+      (parent.children as ScriptNode[]).push(node);
+    } else {
+      mockScriptTree.push(node);
+    }
+    if (!isDir) mockScriptFiles[node.path] = '';
+    return node;
+  });
+}
+
+export async function apiRenameScriptEntry(oldPath: string, newName: string): Promise<string> {
+  return callLive('rename_script_entry', { oldPath, newName }, () => {
+    const node = findNodeMut(mockScriptTree, oldPath);
+    const parent = oldPath.slice(0, oldPath.lastIndexOf('/'));
+    const cleanName =
+      node?.kind === 'file' && !newName.toLowerCase().endsWith('.sql')
+        ? `${newName}.sql`
+        : newName;
+    const newPath = `${parent}/${cleanName}`;
+    if (node) {
+      (node as { name: string; path: string }).name = cleanName;
+      (node as { name: string; path: string }).path = newPath;
+    }
+    if (oldPath in mockScriptFiles) {
+      mockScriptFiles[newPath] = mockScriptFiles[oldPath] ?? '';
+      delete mockScriptFiles[oldPath];
+    }
+    return newPath;
+  });
+}
+
+export async function apiDeleteScriptEntry(path: string): Promise<void> {
+  return callLive('delete_script_entry', { path }, () => {
+    const removeFrom = (nodes: ScriptNode[]): boolean => {
+      const idx = nodes.findIndex((n) => n.path === path);
+      if (idx >= 0) {
+        nodes.splice(idx, 1);
+        return true;
+      }
+      return nodes.some((n) => n.kind === 'directory' && removeFrom(n.children as ScriptNode[]));
+    };
+    removeFrom(mockScriptTree);
+    delete mockScriptFiles[path];
+  });
+}
+
+export async function apiBindScriptConnection(
+  path: string,
+  connectionId: string,
+  database: string | null,
+): Promise<ScriptBinding> {
+  return callLive('bind_script_connection', { path, connectionId, database }, () => {
+    const binding: ScriptBinding = { path, connectionId, database };
+    const node = findNodeMut(mockScriptTree, path);
+    if (node) {
+      (node as { binding: ScriptBinding | null }).binding = binding;
+    }
+    return binding;
+  });
+}
+
+// ---------------------------------------------------------------------------
+// History & System
+// ---------------------------------------------------------------------------
+
+export async function apiListQueryHistory(
+  connectionId?: string,
+  limit = 100,
+): Promise<QueryHistoryEntry[]> {
+  return callLive('list_query_history', { connectionId: connectionId ?? null, limit }, () => {
+    const filtered = connectionId
+      ? mockHistory.filter((h) => h.connectionId === connectionId)
+      : mockHistory;
+    return filtered.slice(0, limit);
+  });
+}
+
+export async function apiClearQueryHistory(connectionId?: string): Promise<void> {
+  return callLive('clear_query_history', { connectionId: connectionId ?? null }, () => {
+    if (!connectionId) {
+      mockHistory.length = 0;
+      return;
+    }
+    for (let i = mockHistory.length - 1; i >= 0; i--) {
+      if (mockHistory[i]?.connectionId === connectionId) {
+        mockHistory.splice(i, 1);
+      }
+    }
+  });
+}
+
+export async function apiGetProcessMemoryMb(): Promise<number> {
+  return callLive('get_process_memory_mb', undefined, () => 62.4);
+}

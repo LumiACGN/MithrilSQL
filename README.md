@@ -1,0 +1,128 @@
+<p align="center">
+  <img src="./docs/banner.png" alt="MithrilSQL Banner" width="100%" />
+</p>
+
+<h1 align="center">✦ MithrilSQL</h1>
+
+<p align="center">
+  <strong>轻若秘银 · 快如星辉</strong><br />
+  面向 MySQL 5.7/8.x 与 ClickHouse 的超轻量、低内存、二次元战术 HUD 桌面端 SQL 客户端
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Tauri-v2-24C8DB?style=flat-square&logo=tauri&logoColor=white" alt="Tauri v2" />
+  <img src="https://img.shields.io/badge/Rust-stable-CE422B?style=flat-square&logo=rust&logoColor=white" alt="Rust" />
+  <img src="https://img.shields.io/badge/Vue-3.5-4FC08D?style=flat-square&logo=vuedotjs&logoColor=white" alt="Vue 3" />
+  <img src="https://img.shields.io/badge/MySQL-5.7%20%2F%208.x-4479A1?style=flat-square&logo=mysql&logoColor=white" alt="MySQL" />
+  <img src="https://img.shields.io/badge/ClickHouse-HTTP%208123-FFCC01?style=flat-square&logo=clickhouse&logoColor=111" alt="ClickHouse" />
+  <img src="https://img.shields.io/badge/License-MIT-7DD3FC?style=flat-square" alt="MIT License" />
+</p>
+
+<p align="center">
+  <em>An ultra-lightweight, low-memory desktop SQL client for MySQL &amp; ClickHouse — built with Tauri v2, Rust, Vue 3, and CodeMirror 6.</em>
+</p>
+
+---
+
+## 为什么做 MithrilSQL？
+
+厌倦了打开一个 DBeaver 动辄等待数秒、空闲吃掉 600MB–1.2GB 内存、横向拖宽表就卡顿？
+
+**MithrilSQL** 专为高频使用 **MySQL + ClickHouse** 的开发者与数据工程师打造：用 **Tauri v2 + Rust** 取代沉重 JVM 底座，用 **CodeMirror 6 + 双向虚拟滚动表格** 取代重型编辑器与全量 DOM 渲染，并将「秘银冰蓝 × 星晶淡紫」的现代二次元战术 HUD 审美融进极客终端。
+
+## 核心特性
+
+- **极致轻量，启动秒开**：单二进制体量仅 **~8.5 MB**，空闲常驻内存目标控制在 **120 MB** 以内；内置后台空闲连接池与 SSH 隧道自动回收机制（15 分钟闲置自动释放）。
+- **专注双引擎，精度零损失**：
+  - **MySQL 5.7 / 8.x**（`mysql_async` + 纯 Rust `rustls`，零 OpenSSL 依赖）
+  - **ClickHouse HTTP 8123**（流式 `JSONCompactEachRowWithNamesAndTypes` + gzip，完整保留 `Array`、`Tuple`、`Map`、`LowCardinality`、`DateTime64` 与扫描统计）
+  - 所有 `BIGINT` / `Int64` / `UInt64` / `Decimal` 统一以字符串传输，彻底杜绝 JavaScript `Number` 精度截断。
+- **万行宽表 60fps 丝滑滚动**：基于 `@tanstack/vue-virtual` 实现**行列双向虚拟滚动**；查询结果集存入非响应式 `Map` + `Object.freeze` + `shallowRef`，严禁 Vue 深层代理。
+- **安全护栏与真取消查询**：
+  - 未显式编写顶层 `LIMIT` 的 `SELECT` 语句默认自动注入安全 `LIMIT N+1` 保护（支持 `200 / 500 / 1000 / 无限制` 切换），并在截断时显性提示。
+  - 执行中按 `Esc` 或点击停止，立即中断流并向 MySQL / ClickHouse 发送真实 **`KILL QUERY`** 释放服务端负载。
+  - 多实例 **四点环境色隔离**（侧栏色条 / Tab 顶条 / 工具栏微条 / 状态栏），`PROD` 实例执行写操作或 DDL 自动二次确认。
+- **三主题体系 + 一键「办公极简模式」**：
+  - **`Mithril`（默认）**：秘银星穹深邃蓝灰 + 冰蓝/星紫棱镜光条 + 星晶 SQL 语法色盘。
+  - **`Dark`**：纯中性石墨暗色，专注低干扰。
+  - **`Light`**：蔚蓝学园 / 铂银浅色，白天办公清透耐看。
+  - 内置 **「秘银精致装饰」** 开关，关闭后立即隐藏魔导阵纹样、微切角与 `✦` 点缀，随时切换严肃极客模式。
+- **零延迟开发体验**：
+  - **CodeMirror 6** 编辑器：左侧当前 SQL 语句块指示条、`Ctrl+Enter` 智能执行光标所在语句块（有选区时仅执行选区）。
+  - **0ms 本地 Schema 自动补全**：表/字段元数据异步缓存至本地 SQLite，输入表别名 `a.` 即可秒级补全列、类型与注释。
+  - **本地 `.sql` 脚本树**：直接映射真实文件夹中的 `.sql` 文件，天然兼容 Git 同步；支持新建、内联重命名、删除与连接绑定持久化。
+  - **内置纯 Rust SSH 隧道**：基于 `russh` 支持跳板机 **私钥（含 `~` 展开与 Passphrase）/ 密码** 端口转发，密码与私钥口令全部存入 OS 凭据管理器（Windows Credential Manager），绝不明文落盘。
+
+## 下载与使用（Windows）
+
+前往 [GitHub Releases](https://github.com/LumiACGN/MithrilSQL/releases) 下载最新 **`v0.1.0`** 版本：
+
+| 安装包 | 说明 | 适用场景 |
+|---|---|---|
+| `MithrilSQL_0.1.0_x64-setup.exe` | NSIS 安装版（**当前用户模式，无需管理员权限**，自动检测 WebView2） | 日常长期使用、开始菜单快捷方式 |
+| `MithrilSQL_0.1.0_windows_x64_portable.zip` | 绿色免安装版，解压即运行单个 `mithrilsql.exe` | U 盘随身携带、临时环境、免安装 |
+
+### 重要提示
+- **环境依赖**：仅依赖 Windows 10 / 11 系统内置的 **Microsoft Edge WebView2 Runtime**，无需安装 Java、Node.js 或 Rust。
+- **SmartScreen 提示**：由于开源早期版本暂未购买商业代码签名证书，首次运行时若 Windows Defender SmartScreen 弹出“Windows 已保护你的电脑”，请点击 **“更多信息” → “仍要运行”**。
+- **数据存储位置**：连接元数据、Schema 缓存与执行历史保存在本地 SQLite（应用数据目录 `mithrilsql.db`），数据库密码与 SSH 口令加密保存于 **Windows 凭据管理器**。
+
+## 高频快捷键
+
+| 快捷键 | 功能 |
+|---|---|
+| `Ctrl + Enter` | 智能执行光标所在 SQL 语句块（有选中文本时仅执行选区） |
+| `Ctrl + Space` | 触发基于本地 Schema 缓存的 0ms 自动补全 |
+| `Ctrl + K` | 打开全局命令面板（前缀：`>` 命令 · `#` 连接 · `@` 缓存表 · `/` 脚本 · `!` 历史） |
+| `Ctrl + H` | 打开 SQL 执行历史面板（支持插入当前编辑器 / 新 Tab / 复制） |
+| `Ctrl + T` | 基于当前连接新建查询标签页 |
+| `Ctrl + W` | 关闭当前标签页并立即回收结果集内存 |
+| `Ctrl + S` | 保存当前绑定的本地 `.sql` 脚本文件 |
+| `Ctrl + B` | 折叠 / 展开左侧边栏 |
+| `Esc` | 查询中立即中止并发送 `KILL QUERY`；空闲时关闭弹窗或单元格检视面板 |
+
+## 界面预览
+
+> 截图占位区：欢迎在 Release 后补充三主题与宽表实拍图。
+>
+> - `Mithril` 秘银星穹主题 & 宽表检视器 — *（待补充 `docs/preview-mithril.png`）*
+> - `Light` 蔚蓝铂银主题 & ClickHouse 表结构 DDL — *（待补充 `docs/preview-light.png`）*
+> - 空状态纯 SVG 秘银魔导阵与办公极简模式对比 — *（待补充 `docs/preview-empty.png`）*
+
+## 本地开发与构建
+
+### 前置依赖
+- Node.js 20+ 与 `pnpm`
+- Rust 工具链（`stable-x86_64-pc-windows-msvc`）
+- Windows 下需安装 Visual Studio Build Tools（C++ 桌面工具集 + Windows SDK）
+
+### 常用命令
+
+```bash
+# 安装前端依赖
+pnpm install
+
+# 仅启动前端界面预览（浏览器内置脱敏演示数据，无需 Rust）
+pnpm dev
+
+# 启动完整 Tauri v2 桌面端开发模式（连接真实 MySQL / ClickHouse）
+pnpm tauri dev
+
+# 类型检查与前端生产构建
+pnpm typecheck
+pnpm build
+
+# 打包 Windows Release 安装包（产出至 src-tauri/target/release/bundle/）
+pnpm tauri build
+```
+
+## 技术栈
+
+- **桌面底座**：Tauri v2 · Rust · Tokio
+- **前端界面**：Vite · TypeScript (`strict: true`) · Vue 3 (`<script setup>`) · Pinia · Tailwind CSS v4 · Lucide Icons
+- **编辑器与表格**：CodeMirror 6（按需引入） · `@tanstack/vue-virtual`
+- **引擎与存储**：`mysql_async` · `reqwest` · `russh` · `rusqlite` (bundled) · `keyring`
+
+## 许可证
+
+本项目基于 [MIT License](./LICENSE) 开源。
