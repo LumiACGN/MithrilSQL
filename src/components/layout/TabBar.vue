@@ -26,6 +26,7 @@ function tabTopBarBackground(connId: string): string {
 
 <template>
   <div
+    v-if="workspace.tabs.length > 0"
     class="h-[34px] shrink-0 flex items-center border-b select-none overflow-x-auto"
     style="background-color: var(--bg-sidebar); border-color: var(--border-subtle);"
   >
@@ -42,6 +43,7 @@ function tabTopBarBackground(connId: string): string {
         :style="{
           backgroundColor: tab.id === workspace.activeTabId ? 'var(--bg-app)' : 'transparent',
           borderColor: 'var(--border-subtle)',
+          boxShadow: tab.id === workspace.activeTabId ? 'var(--surface-highlight)' : 'none',
         }"
         @click="workspace.selectTab(tab.id)"
         @auxclick.middle.prevent="workspace.closeTab(tab.id)"

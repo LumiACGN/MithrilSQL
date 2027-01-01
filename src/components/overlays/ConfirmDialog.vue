@@ -45,10 +45,13 @@ const ui = useUiStore();
           </button>
           <button
             type="button"
-            class="h-[28px] px-3.5 rounded-md text-[12px] font-medium text-white"
-            :style="{
-              backgroundColor: ui.confirmDialog.danger ? 'var(--env-prod)' : 'var(--accent)',
-            }"
+            class="hud-chamfer h-[28px] px-3.5 text-[12px]"
+            :class="ui.confirmDialog.danger ? 'font-medium text-white' : 'btn-primary font-semibold'"
+            :style="
+              ui.confirmDialog.danger
+                ? { backgroundColor: 'var(--env-prod)' }
+                : {}
+            "
             @click="ui.closeConfirm(true)"
           >
             {{ ui.confirmDialog.confirmLabel }}

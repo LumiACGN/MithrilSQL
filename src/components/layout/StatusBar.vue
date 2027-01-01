@@ -23,6 +23,17 @@ const chStats = computed(() => {
   if (res.stats.bytesRead !== null) parts.push(formatBytes(res.stats.bytesRead));
   return parts.join(' · ');
 });
+
+const manaPct = computed(() =>
+  Math.min(100, Math.max(8, Math.round((ui.processRamMb / 120) * 100))),
+);
+
+const manaLevel = computed(() => {
+  const ram = ui.processRamMb;
+  if (ram <= 75) return { label: 'LOW MANA', color: '#10b981' };
+  if (ram <= 120) return { label: 'STABLE', color: 'var(--env-bi)' };
+  return { label: 'HIGH', color: 'var(--env-prod)' };
+});
 </script>
 
 <template>
@@ -93,7 +104,33 @@ const chStats = computed(() => {
         {{ chStats }}
       </span>
 
+      <!-- Micro Mana / Memory Capsule (Mithril / Light rich mode) -->
       <span
+        v-if="ui.decorEnabled && ui.theme !== 'dark'"
+        class="inline-flex items-center gap-1.5 h-[17px] px-2 rounded-full border text-[10px]"
+        style="background-color: var(--bg-elevated); border-color: var(--border-subtle);"
+        title="后端常驻内存占用（目标 < 120 MB）"
+      >
+        <span
+          class="w-[5px] h-[5px] rounded-full shrink-0"
+          :style="{ backgroundColor: manaLevel.color }"
+        ></span>
+        <span
+          class="w-[22px] h-[3.5px] rounded-full overflow-hidden shrink-0"
+          style="background-color: var(--border-subtle);"
+        >
+          <span
+            class="block h-full rounded-full"
+            :style="{ width: `${manaPct}%`, backgroundColor: manaLevel.color }"
+          ></span>
+        </span>
+        <span :style="{ color: manaLevel.color }">
+          ✦ {{ ui.processRamMb.toFixed(0) }} MB · {{ manaLevel.label }}
+        </span>
+      </span>
+
+      <span
+        v-else
         class="flex items-center gap-1 text-[#10b981]"
         title="后端常驻内存占用（目标 < 120 MB）"
       >

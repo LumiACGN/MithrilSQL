@@ -120,14 +120,19 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', handleOutsideCli
 
     <!-- Left Controls -->
     <div class="flex items-center gap-1.5 min-w-0">
-      <!-- In-place Run / Stop Button (subtle HUD chamfer) -->
+      <!-- In-place Run / Stop Button (Cold-Forged Mithril Primary CTA) -->
       <button
         type="button"
-        class="hud-chamfer h-[26px] px-2.5 font-medium text-[12px] flex items-center gap-1.5 transition-colors duration-150 shrink-0 text-white"
+        class="hud-chamfer h-[26px] px-3 text-[12px] flex items-center gap-1.5 shrink-0"
+        :class="
+          tab.isRunning
+            ? 'font-medium text-white transition-colors duration-150'
+            : 'btn-primary font-semibold'
+        "
         :style="
           tab.isRunning
             ? { backgroundColor: 'var(--env-prod)', boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.22)' }
-            : { backgroundColor: 'var(--btn-run-bg)', boxShadow: 'var(--btn-run-ring)' }
+            : {}
         "
         @click="onPrimaryButtonClick"
       >

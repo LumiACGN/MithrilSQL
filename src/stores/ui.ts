@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia';
 import { ref } from 'vue';
-import type { ConnectionConfig } from '@/types/ipc';
+import type { ConnectionConfig, EngineType } from '@/types/ipc';
 
 export type ThemeMode = 'mithril' | 'dark' | 'light';
 export type SidebarMode = 'connections' | 'scripts';
@@ -61,6 +61,7 @@ export const useUiStore = defineStore('ui', () => {
   const commandPaletteOpen = ref(false);
   const historyModalOpen = ref(false);
   const connectionModalOpen = ref(false);
+  const newConnectionEngine = ref<EngineType>('mysql');
   const editingConnection = ref<ConnectionConfig | null>(null);
 
   const confirmDialog = ref<ConfirmDialogState>({
@@ -118,7 +119,8 @@ export const useUiStore = defineStore('ui', () => {
     sidebarCollapsed.value = !sidebarCollapsed.value;
   }
 
-  function openNewConnectionModal() {
+  function openNewConnectionModal(engine: EngineType = 'mysql') {
+    newConnectionEngine.value = engine;
     editingConnection.value = null;
     connectionModalOpen.value = true;
   }
@@ -189,6 +191,7 @@ export const useUiStore = defineStore('ui', () => {
     commandPaletteOpen,
     historyModalOpen,
     connectionModalOpen,
+    newConnectionEngine,
     editingConnection,
     confirmDialog,
     toasts,

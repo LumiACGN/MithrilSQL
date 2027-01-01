@@ -75,6 +75,51 @@
   background: transparent;
 }
 
+/* Unified Primary & Secondary CTA Buttons (Cold-Forged Mithril Metallic) */
+.btn-primary {
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-fg);
+  border: 1px solid var(--btn-primary-border);
+  box-shadow: var(--btn-primary-shadow);
+  transition: background 140ms ease, filter 140ms ease, transform 120ms ease;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--btn-primary-hover);
+}
+
+.btn-primary:active:not(:disabled) {
+  transform: translateY(0.5px);
+}
+
+.btn-secondary {
+  background: var(--btn-secondary-bg);
+  color: var(--btn-secondary-fg);
+  border: 1px solid var(--btn-secondary-border);
+  box-shadow: var(--btn-secondary-shadow);
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.btn-secondary:hover:not(:disabled) {
+  background: var(--btn-secondary-hover);
+  border-color: var(--border-strong);
+}
+
+/* Pure-CSS 32px Architectural Tactical Grid + Soft Center Radial Glow */
+.tactical-canvas-bg {
+  background-image:
+    var(--tactical-radial-glow),
+    linear-gradient(to right, var(--tactical-grid-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--tactical-grid-line) 1px, transparent 1px);
+  background-size: 100% 100%, 32px 32px, 32px 32px;
+  background-position: center center, -1px -1px, -1px -1px;
+}
+
+[data-decor='minimal'] .tactical-canvas-bg,
+[data-theme='dark'] .tactical-canvas-bg {
+  background-image: none;
+}
+
 /* Subtle tactical HUD corner chamfer (disabled cleanly in dark / minimal mode) */
 .hud-chamfer {
   clip-path: polygon(
@@ -134,6 +179,21 @@
   transition: background-color 120ms ease;
 }
 
+.splitter-y::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 40px;
+  height: 3px;
+  border-radius: 999px;
+  background-color: var(--border-strong);
+  opacity: 0.45;
+  transition: opacity 120ms ease, background-color 120ms ease, width 140ms ease;
+  pointer-events: none;
+}
+
 .splitter-y::after {
   content: '';
   position: absolute;
@@ -145,6 +205,13 @@
 
 .splitter-y:hover,
 .splitter-y.is-dragging {
+  background-color: var(--accent);
+}
+
+.splitter-y:hover::before,
+.splitter-y.is-dragging::before {
+  opacity: 1;
+  width: 56px;
   background-color: var(--accent);
 }
 

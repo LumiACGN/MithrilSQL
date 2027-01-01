@@ -37,18 +37,38 @@ async function copyDdl() {
   }
 }
 
-function keyBadgeClass(role: string | null): string {
+function keyBadgeStyle(role: string | null): Record<string, string> {
   switch (role) {
     case 'PRI':
-      return 'text-[#f4b860] bg-[#f4b860]/12 border-[#f4b860]/25';
+      return {
+        color: 'var(--badge-dt-fg)',
+        backgroundColor: 'var(--badge-dt-bg)',
+        borderColor: 'var(--border-strong)',
+      };
     case 'SORT':
-      return 'text-[#60a5fa] bg-[#60a5fa]/12 border-[#60a5fa]/25';
+      return {
+        color: 'var(--badge-num-fg)',
+        backgroundColor: 'var(--badge-num-bg)',
+        borderColor: 'var(--border-strong)',
+      };
     case 'PART':
-      return 'text-[#c49bf7] bg-[#c49bf7]/12 border-[#c49bf7]/25';
+      return {
+        color: 'var(--badge-json-fg)',
+        backgroundColor: 'var(--badge-json-bg)',
+        borderColor: 'var(--border-strong)',
+      };
     case 'VER':
-      return 'text-[#4fd1a5] bg-[#4fd1a5]/12 border-[#4fd1a5]/25';
+      return {
+        color: 'var(--badge-str-fg)',
+        backgroundColor: 'var(--badge-str-bg)',
+        borderColor: 'var(--border-strong)',
+      };
     default:
-      return 'text-[var(--text-secondary)] bg-[var(--bg-elevated)] border-[var(--border-subtle)]';
+      return {
+        color: 'var(--text-secondary)',
+        backgroundColor: 'var(--bg-elevated)',
+        borderColor: 'var(--border-subtle)',
+      };
   }
 }
 </script>
@@ -67,10 +87,18 @@ function keyBadgeClass(role: string | null): string {
         <span
           v-if="schema"
           class="text-[10.5px] font-mono-code px-2 py-[1.5px] rounded border shrink-0"
-          :class="
+          :style="
             conn?.engine === 'clickhouse'
-              ? 'text-[#f0a43b] bg-[#f0a43b]/10 border-[#f0a43b]/25'
-              : 'text-[#60a5fa] bg-[#60a5fa]/10 border-[#60a5fa]/25'
+              ? {
+                  color: 'var(--engine-clickhouse)',
+                  backgroundColor: 'var(--engine-clickhouse-soft)',
+                  borderColor: 'var(--border-subtle)',
+                }
+              : {
+                  color: 'var(--engine-mysql)',
+                  backgroundColor: 'var(--engine-mysql-soft)',
+                  borderColor: 'var(--border-subtle)',
+                }
           "
         >
           {{ schema.engine }}<template v-if="schema.charsetOrCollation"> · {{ schema.charsetOrCollation }}</template>
@@ -128,15 +156,15 @@ function keyBadgeClass(role: string | null): string {
     >
       <div v-if="schema.partitionBy" class="flex items-center gap-1.5">
         <span class="text-[var(--text-muted)]">PARTITION BY</span>
-        <span class="text-[#c49bf7]">{{ schema.partitionBy }}</span>
+        <span style="color: var(--badge-json-fg);">{{ schema.partitionBy }}</span>
       </div>
       <div v-if="schema.orderBy" class="flex items-center gap-1.5">
         <span class="text-[var(--text-muted)]">ORDER BY</span>
-        <span class="text-[#60a5fa]">{{ schema.orderBy }}</span>
+        <span style="color: var(--badge-num-fg);">{{ schema.orderBy }}</span>
       </div>
       <div v-if="schema.primaryKey" class="flex items-center gap-1.5">
         <span class="text-[var(--text-muted)]">PRIMARY KEY</span>
-        <span class="text-[#f4b860]">{{ schema.primaryKey }}</span>
+        <span style="color: var(--badge-dt-fg);">{{ schema.primaryKey }}</span>
       </div>
     </div>
 
@@ -179,8 +207,8 @@ function keyBadgeClass(role: string | null): string {
               <td class="py-2 px-3">
                 <span
                   v-if="col.keyRole"
-                  class="text-[10px] px-1.5 py-[1px] rounded border"
-                  :class="keyBadgeClass(col.keyRole)"
+                  class="text-[10px] px-1.5 py-[1px] rounded border font-medium"
+                  :style="keyBadgeStyle(col.keyRole)"
                 >
                   {{ col.keyRole }}
                 </span>
@@ -222,7 +250,7 @@ function keyBadgeClass(role: string | null): string {
               style="border-color: var(--border-subtle);"
             >
               <td class="py-2 px-3 text-[var(--text-primary)] font-medium">{{ idx.name }}</td>
-              <td class="py-2 px-3 text-[#4fd1a5]">{{ idx.columns }}</td>
+              <td class="py-2 px-3" style="color: var(--badge-str-fg);">{{ idx.columns }}</td>
               <td class="py-2 px-3 text-[var(--text-secondary)]">{{ idx.indexType }}</td>
               <td class="py-2 px-3 text-[var(--text-secondary)]">{{ idx.unique ? 'YES' : 'NO' }}</td>
               <td class="py-2 px-3 font-sans text-[var(--text-secondary)]">{{ idx.comment ?? '—' }}</td>

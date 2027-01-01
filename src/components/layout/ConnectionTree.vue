@@ -93,8 +93,7 @@ function getVisibleTables(connId: string, dbName: string) {
       </div>
       <button
         type="button"
-        class="mt-1 h-[26px] px-3 rounded-md text-[11.5px] font-medium text-white flex items-center gap-1"
-        style="background-color: var(--accent);"
+        class="btn-primary hud-chamfer mt-1 h-[27px] px-3.5 text-[11.5px] font-semibold flex items-center gap-1"
         @click="ui.openNewConnectionModal()"
       >
         <Plus class="w-3.5 h-3.5" />

@@ -85,8 +85,7 @@ async function commitCreate() {
       </div>
       <button
         type="button"
-        class="hud-chamfer mt-1 h-[26px] px-3 text-[11.5px] font-medium text-white flex items-center gap-1"
-        style="background-color: var(--btn-run-bg);"
+        class="btn-primary hud-chamfer mt-1 h-[27px] px-3.5 text-[11.5px] font-semibold flex items-center gap-1"
         @click="scriptsStore.mountFolder()"
       >
         <FolderPlus class="w-3.5 h-3.5" />

@@ -39,9 +39,25 @@
   --accent-secondary: #c4b5fd;
   --accent-soft: rgba(125, 211, 252, 0.14);
   --accent-violet-soft: rgba(196, 181, 253, 0.14);
-  --btn-run-bg: #0ea5e9;
-  --btn-run-hover: #38bdf8;
-  --btn-run-ring: inset 0 1px 0 rgba(226, 242, 255, 0.38);
+
+  /* Unified Primary & Secondary CTA (Cold-Forged Mithril Metallic) */
+  --btn-primary-bg: linear-gradient(135deg, #dff0ff 0%, #8cc2ff 55%, #659ef0 100%);
+  --btn-primary-hover: linear-gradient(135deg, #edf6ff 0%, #a2ceff 55%, #79aef7 100%);
+  --btn-primary-fg: #07111f;
+  --btn-primary-border: rgba(226, 242, 255, 0.48);
+  --btn-primary-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.62), 0 2px 10px rgba(101, 158, 240, 0.24);
+  --btn-secondary-bg: rgba(20, 29, 51, 0.92);
+  --btn-secondary-hover: rgba(28, 41, 72, 0.96);
+  --btn-secondary-fg: #e6eef8;
+  --btn-secondary-border: rgba(165, 210, 255, 0.26);
+  --btn-secondary-shadow: inset 0 1px 0 rgba(226, 242, 255, 0.14);
+  --btn-run-bg: var(--btn-primary-bg);
+  --btn-run-hover: var(--btn-primary-hover);
+  --btn-run-ring: var(--btn-primary-shadow);
+
+  /* Tactical Canvas Pattern (Pure CSS, zero GPU blur) */
+  --tactical-grid-line: rgba(140, 194, 255, 0.042);
+  --tactical-radial-glow: radial-gradient(ellipse 68% 58% at 50% 42%, rgba(125, 211, 252, 0.085) 0%, rgba(196, 181, 253, 0.035) 42%, transparent 74%);
 
   /* Editor */
   --editor-bg: #090d18;
@@ -55,9 +71,25 @@
   --grid-idx-bg: #0e1424;
   --grid-row-alt: rgba(165, 210, 255, 0.02);
   --grid-row-hover: rgba(125, 211, 252, 0.075);
+  --grid-row-selected: rgba(125, 211, 252, 0.095);
+  --grid-col-divider: rgba(165, 210, 255, 0.11);
   --grid-cell-ring: #7dd3fc;
   --grid-null-bg: rgba(148, 163, 184, 0.12);
   --grid-null-fg: #6b7c96;
+
+  /* Theme-calibrated Type & Key Badges */
+  --badge-json-fg: #c4b5fd;
+  --badge-json-bg: rgba(196, 181, 253, 0.14);
+  --badge-arr-fg: #fbbf24;
+  --badge-arr-bg: rgba(251, 191, 36, 0.14);
+  --badge-num-fg: #7dd3fc;
+  --badge-num-bg: rgba(125, 211, 252, 0.14);
+  --badge-dt-fg: #fde68a;
+  --badge-dt-bg: rgba(253, 230, 138, 0.13);
+  --badge-bool-fg: #a78bfa;
+  --badge-bool-bg: rgba(167, 139, 250, 0.14);
+  --badge-str-fg: #6ee7b7;
+  --badge-str-bg: rgba(110, 231, 183, 0.13);
 
   /* SQL Star-Crystal Syntax Palette */
   --sql-kw: #7dd3fc;
@@ -128,9 +160,24 @@
   --accent-secondary: #9ca3af;
   --accent-soft: rgba(96, 165, 250, 0.14);
   --accent-violet-soft: rgba(156, 163, 175, 0.12);
-  --btn-run-bg: #10a37f;
-  --btn-run-hover: #14b890;
-  --btn-run-ring: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+
+  /* Unified Primary & Secondary CTA (Cobalt Focus) */
+  --btn-primary-bg: linear-gradient(180deg, #3b82f6 0%, #2563eb 100%);
+  --btn-primary-hover: linear-gradient(180deg, #60a5fa 0%, #3b82f6 100%);
+  --btn-primary-fg: #ffffff;
+  --btn-primary-border: rgba(147, 197, 253, 0.22);
+  --btn-primary-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  --btn-secondary-bg: #1c1f26;
+  --btn-secondary-hover: #252932;
+  --btn-secondary-fg: #e5e7eb;
+  --btn-secondary-border: rgba(255, 255, 255, 0.14);
+  --btn-secondary-shadow: none;
+  --btn-run-bg: var(--btn-primary-bg);
+  --btn-run-hover: var(--btn-primary-hover);
+  --btn-run-ring: var(--btn-primary-shadow);
+
+  --tactical-grid-line: transparent;
+  --tactical-radial-glow: none;
 
   --editor-bg: #0d0e11;
   --editor-gutter: #111317;
@@ -142,9 +189,24 @@
   --grid-idx-bg: #14161a;
   --grid-row-alt: rgba(255, 255, 255, 0.015);
   --grid-row-hover: rgba(255, 255, 255, 0.045);
+  --grid-row-selected: rgba(96, 165, 250, 0.1);
+  --grid-col-divider: rgba(255, 255, 255, 0.075);
   --grid-cell-ring: #60a5fa;
   --grid-null-bg: rgba(156, 163, 175, 0.12);
   --grid-null-fg: #6b7280;
+
+  --badge-json-fg: #c4b5fd;
+  --badge-json-bg: rgba(196, 181, 253, 0.12);
+  --badge-arr-fg: #f59e0b;
+  --badge-arr-bg: rgba(245, 158, 11, 0.12);
+  --badge-num-fg: #60a5fa;
+  --badge-num-bg: rgba(96, 165, 250, 0.12);
+  --badge-dt-fg: #fbbf24;
+  --badge-dt-bg: rgba(251, 191, 36, 0.12);
+  --badge-bool-fg: #a78bfa;
+  --badge-bool-bg: rgba(167, 139, 250, 0.12);
+  --badge-str-fg: #34d399;
+  --badge-str-bg: rgba(52, 211, 153, 0.12);
 
   --sql-kw: #60a5fa;
   --sql-type: #7dd3fc;
@@ -211,9 +273,24 @@
   --accent-secondary: #7c3aed;
   --accent-soft: rgba(2, 132, 199, 0.11);
   --accent-violet-soft: rgba(124, 58, 237, 0.1);
-  --btn-run-bg: #0284c7;
-  --btn-run-hover: #0369a1;
-  --btn-run-ring: inset 0 1px 0 rgba(255, 255, 255, 0.3);
+
+  /* Unified Primary & Secondary CTA (Sky-Cyan / Platinum) */
+  --btn-primary-bg: linear-gradient(135deg, #38bdf8 0%, #0ea5e9 55%, #0284c7 100%);
+  --btn-primary-hover: linear-gradient(135deg, #7dd3fc 0%, #38bdf8 55%, #0ea5e9 100%);
+  --btn-primary-fg: #ffffff;
+  --btn-primary-border: rgba(2, 132, 199, 0.28);
+  --btn-primary-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 2px 8px rgba(2, 132, 199, 0.2);
+  --btn-secondary-bg: #ffffff;
+  --btn-secondary-hover: #f0f6fc;
+  --btn-secondary-fg: #0f172a;
+  --btn-secondary-border: #bfd0e4;
+  --btn-secondary-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 1px 2px rgba(15, 23, 42, 0.04);
+  --btn-run-bg: var(--btn-primary-bg);
+  --btn-run-hover: var(--btn-primary-hover);
+  --btn-run-ring: var(--btn-primary-shadow);
+
+  --tactical-grid-line: rgba(2, 132, 199, 0.055);
+  --tactical-radial-glow: radial-gradient(ellipse 68% 58% at 50% 42%, rgba(56, 189, 248, 0.1) 0%, rgba(191, 219, 254, 0.05) 45%, transparent 75%);
 
   --editor-bg: #ffffff;
   --editor-gutter: #f2f6fb;
@@ -225,9 +302,24 @@
   --grid-idx-bg: #edf3f9;
   --grid-row-alt: rgba(15, 23, 42, 0.015);
   --grid-row-hover: rgba(56, 189, 248, 0.09);
+  --grid-row-selected: rgba(2, 132, 199, 0.08);
+  --grid-col-divider: #dce6f2;
   --grid-cell-ring: #0284c7;
   --grid-null-bg: rgba(100, 116, 139, 0.11);
   --grid-null-fg: #64748b;
+
+  --badge-json-fg: #7c3aed;
+  --badge-json-bg: rgba(124, 58, 237, 0.1);
+  --badge-arr-fg: #c2410c;
+  --badge-arr-bg: rgba(234, 88, 12, 0.1);
+  --badge-num-fg: #0369a1;
+  --badge-num-bg: rgba(2, 132, 199, 0.1);
+  --badge-dt-fg: #b45309;
+  --badge-dt-bg: rgba(217, 119, 6, 0.11);
+  --badge-bool-fg: #6d28d9;
+  --badge-bool-bg: rgba(109, 40, 217, 0.1);
+  --badge-str-fg: #047857;
+  --badge-str-bg: rgba(5, 150, 105, 0.1);
 
   --sql-kw: #0284c7;
   --sql-type: #0369a1;

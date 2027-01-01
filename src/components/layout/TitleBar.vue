@@ -198,6 +198,13 @@ onBeforeUnmount(() => {
           <Moon v-else-if="ui.theme === 'dark'" class="w-3 h-3 shrink-0" :stroke-width="2" />
           <Sun v-else class="w-3 h-3 shrink-0 text-[#0284c7]" :stroke-width="2" />
           <span class="hidden md:inline font-mono-code text-[10.5px]">{{ currentThemeLabel }}</span>
+          <span
+            v-if="!ui.decorEnabled"
+            class="hidden lg:inline font-mono-code text-[9.5px] px-1 py-[0.5px] rounded border text-[var(--text-muted)]"
+            style="background-color: var(--bg-surface); border-color: var(--border-subtle);"
+          >
+            Stealth
+          </span>
         </button>
 
         <!-- Theme Dropdown Menu (Zero backdrop-filter) -->
@@ -237,7 +244,7 @@ onBeforeUnmount(() => {
 
           <div class="my-1.5 h-[1px]" style="background-color: var(--border-subtle);"></div>
 
-          <!-- Office Minimal Mode Toggle -->
+          <!-- Office Minimal / Stealth Mode Toggle -->
           <button
             type="button"
             class="w-full px-2 py-1.5 rounded-md flex items-center justify-between gap-2 text-left transition-colors hover:bg-[var(--bg-hover)]"
@@ -245,23 +252,23 @@ onBeforeUnmount(() => {
           >
             <div class="min-w-0">
               <div class="text-[11.5px] font-medium text-[var(--text-primary)]">
-                秘银精致装饰
+                办公极简模式 (Stealth)
               </div>
               <div class="text-[10px] text-[var(--text-muted)]">
-                关闭即切换「办公极简模式」
+                {{ ui.decorEnabled ? '隐藏网格、角标、看板娘与氛围文案' : '已开启 · 纯净极客投屏模式' }}
               </div>
             </div>
             <span
               class="w-[30px] h-[16px] rounded-full p-[2px] flex items-center transition-colors shrink-0 border"
               :style="
-                ui.decorEnabled
+                !ui.decorEnabled
                   ? { backgroundColor: 'var(--accent-soft)', borderColor: 'var(--accent)', justifyContent: 'flex-end' }
                   : { backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-strong)', justifyContent: 'flex-start' }
               "
             >
               <span
                 class="w-[10px] h-[10px] rounded-full"
-                :style="{ backgroundColor: ui.decorEnabled ? 'var(--accent)' : 'var(--text-muted)' }"
+                :style="{ backgroundColor: !ui.decorEnabled ? 'var(--accent)' : 'var(--text-muted)' }"
               ></span>
             </span>
           </button>

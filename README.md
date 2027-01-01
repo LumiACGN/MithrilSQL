@@ -46,7 +46,7 @@
   - **`Mithril`（默认）**：秘银星穹深邃蓝灰 + 冰蓝/星紫棱镜光条 + 星晶 SQL 语法色盘。
   - **`Dark`**：纯中性石墨暗色，专注低干扰。
   - **`Light`**：蔚蓝学园 / 铂银浅色，白天办公清透耐看。
-  - 内置 **「秘银精致装饰」** 开关，关闭后立即隐藏魔导阵纹样、微切角与 `✦` 点缀，随时切换严肃极客模式。
+  - 内置 **「办公极简模式 (Stealth Mode)」** 开关，开启后立即隐藏底纹网格、L 型战术角标、看板娘插槽、微切角与 `✦` 氛围文案，随时切换纯净极客投屏模式。
 - **零延迟开发体验**：
   - **CodeMirror 6** 编辑器：左侧当前 SQL 语句块指示条、`Ctrl+Enter` 智能执行光标所在语句块（有选区时仅执行选区）。
   - **0ms 本地 Schema 自动补全**：表/字段元数据异步缓存至本地 SQLite，输入表别名 `a.` 即可秒级补全列、类型与注释。
@@ -55,12 +55,12 @@
 
 ## 下载与使用（Windows）
 
-前往 [GitHub Releases](https://github.com/LumiACGN/MithrilSQL/releases) 下载最新 **`v0.1.0`** 版本：
+前往 [GitHub Releases](https://github.com/LumiACGN/MithrilSQL/releases) 下载最新 **`v0.1.1`** 版本：
 
 | 安装包 | 说明 | 适用场景 |
 |---|---|---|
-| `MithrilSQL_0.1.0_x64-setup.exe` | NSIS 安装版（**当前用户模式，无需管理员权限**，自动检测 WebView2） | 日常长期使用、开始菜单快捷方式 |
-| `MithrilSQL_0.1.0_windows_x64_portable.zip` | 绿色免安装版，解压即运行单个 `mithrilsql.exe` | U 盘随身携带、临时环境、免安装 |
+| `MithrilSQL_0.1.1_x64-setup.exe` | NSIS 安装版（**当前用户模式，无需管理员权限**，自动检测 WebView2） | 日常长期使用、开始菜单快捷方式 |
+| `MithrilSQL_0.1.1_windows_x64_portable.zip` | 绿色免安装版，解压即运行单个 `mithrilsql.exe` | U 盘随身携带、临时环境、免安装 |
 
 ### 重要提示
 - **环境依赖**：仅依赖 Windows 10 / 11 系统内置的 **Microsoft Edge WebView2 Runtime**，无需安装 Java、Node.js 或 Rust。

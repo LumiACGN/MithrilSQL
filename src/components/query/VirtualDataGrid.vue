@@ -106,24 +106,24 @@ function getCellValue(displayRowIdx: number, colIdx: number): string | null {
   return props.result.rows[realRowIdx]?.[colIdx] ?? null;
 }
 
-function typeBadgeClass(col: ColumnMeta): string {
+function typeBadgeStyle(col: ColumnMeta): Record<string, string> {
   switch (col.logicalType) {
     case 'json':
-      return 'text-[#c49bf7] bg-[#c49bf7]/12';
+      return { color: 'var(--badge-json-fg)', backgroundColor: 'var(--badge-json-bg)' };
     case 'array':
     case 'tuple':
-      return 'text-[#f0a43b] bg-[#f0a43b]/12';
+      return { color: 'var(--badge-arr-fg)', backgroundColor: 'var(--badge-arr-bg)' };
     case 'integer':
     case 'unsigned':
     case 'decimal':
     case 'float':
-      return 'text-[#56c2e6] bg-[#56c2e6]/12';
+      return { color: 'var(--badge-num-fg)', backgroundColor: 'var(--badge-num-bg)' };
     case 'datetime':
-      return 'text-[#f4b860] bg-[#f4b860]/12';
+      return { color: 'var(--badge-dt-fg)', backgroundColor: 'var(--badge-dt-bg)' };
     case 'boolean':
-      return 'text-[#a78bfa] bg-[#a78bfa]/12';
+      return { color: 'var(--badge-bool-fg)', backgroundColor: 'var(--badge-bool-bg)' };
     default:
-      return 'text-[#4fd1a5] bg-[#4fd1a5]/12';
+      return { color: 'var(--badge-str-fg)', backgroundColor: 'var(--badge-str-bg)' };
   }
 }
 
@@ -300,7 +300,7 @@ onBeforeUnmount(() => document.removeEventListener('click', closeContextMenu));
             :style="{
               left: `${vCol.start}px`,
               width: `${vCol.size}px`,
-              borderRight: '1px solid var(--border-subtle)',
+              borderRight: '1px solid var(--grid-col-divider)',
             }"
             :title="`${result.columns[vCol.index]?.name} : ${result.columns[vCol.index]?.rawType}`"
             @click="emit('sort', vCol.index)"
@@ -318,8 +318,8 @@ onBeforeUnmount(() => document.removeEventListener('click', closeContextMenu));
             />
             <span
               v-if="result.columns[vCol.index]"
-              class="ml-auto text-[9.5px] px-1 py-[0.5px] rounded shrink-0 leading-tight"
-              :class="typeBadgeClass(result.columns[vCol.index]!)"
+              class="ml-auto text-[9.5px] px-1 py-[0.5px] rounded shrink-0 leading-tight font-medium"
+              :style="typeBadgeStyle(result.columns[vCol.index]!)"
             >
               {{ shortRawType(result.columns[vCol.index]!.rawType) }}
             </span>
@@ -353,17 +353,30 @@ onBeforeUnmount(() => document.removeEventListener('click', closeContextMenu));
             height: `${vRow.size}px`,
             width: `${totalWidth}px`,
             backgroundColor:
-              vRow.index % 2 === 1 ? 'var(--grid-row-alt)' : 'transparent',
+              selectedCell?.rowIdx === vRow.index
+                ? 'var(--grid-row-selected)'
+                : vRow.index % 2 === 1
+                  ? 'var(--grid-row-alt)'
+                  : 'transparent',
             borderBottom: '1px solid var(--border-subtle)',
           }"
         >
           <!-- Sticky Row Index Cell -->
           <div
-            class="sticky left-0 z-10 shrink-0 flex items-center justify-end pr-2 text-[11px] text-[var(--text-muted)] select-none tabular-nums"
+            class="sticky left-0 z-10 shrink-0 flex items-center justify-end pr-2 text-[11px] select-none tabular-nums"
             :style="{
               width: `${INDEX_COL_WIDTH}px`,
               backgroundColor: 'var(--grid-idx-bg)',
-              borderRight: '1px solid var(--border-subtle)',
+              borderRight: '1px solid var(--grid-col-divider)',
+              boxShadow:
+                selectedCell?.rowIdx === vRow.index
+                  ? 'inset 2px 0 0 var(--accent)'
+                  : 'none',
+              color:
+                selectedCell?.rowIdx === vRow.index
+                  ? 'var(--accent)'
+                  : 'var(--text-muted)',
+              fontWeight: selectedCell?.rowIdx === vRow.index ? 600 : 400,
             }"
           >
             {{ vRow.index + 1 }}
@@ -383,7 +396,7 @@ onBeforeUnmount(() => document.removeEventListener('click', closeContextMenu));
             :style="{
               left: `${vCol.start}px`,
               width: `${vCol.size}px`,
-              borderRight: '1px solid var(--border-subtle)',
+              borderRight: '1px solid var(--grid-col-divider)',
               boxShadow:
                 selectedCell?.rowIdx === vRow.index && selectedCell?.colIdx === vCol.index
                   ? 'inset 0 0 0 1.5px var(--grid-cell-ring)'
@@ -416,13 +429,13 @@ onBeforeUnmount(() => document.removeEventListener('click', closeContextMenu));
             <span
               v-else
               class="truncate"
-              :class="
+              :style="
                 result.columns[vCol.index]?.logicalType === 'json'
-                  ? 'text-[#c49bf7]'
+                  ? { color: 'var(--badge-json-fg)' }
                   : result.columns[vCol.index]?.logicalType === 'array' ||
                       result.columns[vCol.index]?.logicalType === 'tuple'
-                    ? 'text-[#f0a43b]'
-                    : 'text-[var(--text-primary)]'
+                    ? { color: 'var(--badge-arr-fg)' }
+                    : { color: 'var(--text-primary)' }
               "
             >
               {{ getCellValue(vRow.index, vCol.index) }}

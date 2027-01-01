@@ -63,13 +63,14 @@ watch(
       form.sshSecret = '';
       sshExpanded.value = form.sshEnabled;
     } else {
+      const initEngine = ui.newConnectionEngine;
       form.id = '';
       form.name = '';
-      form.engine = 'mysql';
+      form.engine = initEngine;
       form.env = 'dev';
       form.host = '127.0.0.1';
-      form.port = 3306;
-      form.username = 'root';
+      form.port = initEngine === 'clickhouse' ? 8123 : 3306;
+      form.username = initEngine === 'clickhouse' ? 'default' : 'root';
       form.password = '';
       form.defaultDatabase = '';
       form.useTls = false;
@@ -243,7 +244,7 @@ async function handleSave() {
               class="h-[36px] rounded-lg border font-medium flex items-center justify-center gap-2 transition-colors"
               :style="
                 form.engine === 'mysql'
-                  ? { backgroundColor: 'rgba(96,165,250,0.12)', borderColor: '#60a5fa', color: '#60a5fa' }
+                  ? { backgroundColor: 'var(--engine-mysql-soft)', borderColor: 'var(--engine-mysql)', color: 'var(--engine-mysql)' }
                   : { backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }
               "
               @click="setEngine('mysql')"
@@ -255,7 +256,7 @@ async function handleSave() {
               class="h-[36px] rounded-lg border font-medium flex items-center justify-center gap-2 transition-colors"
               :style="
                 form.engine === 'clickhouse'
-                  ? { backgroundColor: 'rgba(240,164,59,0.12)', borderColor: '#f0a43b', color: '#f0a43b' }
+                  ? { backgroundColor: 'var(--engine-clickhouse-soft)', borderColor: 'var(--engine-clickhouse)', color: 'var(--engine-clickhouse)' }
                   : { backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }
               "
               @click="setEngine('clickhouse')"
@@ -548,8 +549,7 @@ async function handleSave() {
             <button
               type="button"
               :disabled="saving"
-              class="h-[30px] px-3.5 rounded-md text-[12px] font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
-              style="background-color: var(--accent);"
+              class="btn-primary hud-chamfer h-[30px] px-4 text-[12px] font-semibold disabled:opacity-50"
               @click="handleSave"
             >
               {{ saving ? '保存中...' : '保存连接' }}
