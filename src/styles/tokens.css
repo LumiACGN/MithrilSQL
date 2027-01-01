@@ -120,6 +120,8 @@
   --engine-mysql-soft: rgba(59, 130, 246, 0.14);
   --engine-clickhouse: #f59e0b;
   --engine-clickhouse-soft: rgba(245, 158, 11, 0.14);
+  --engine-duckdb: #14b8a6;
+  --engine-duckdb-soft: rgba(20, 184, 166, 0.14);
 
   --env-prod: #f43f5e;
   --env-prod-soft: rgba(244, 63, 94, 0.16);
@@ -236,6 +238,8 @@
   --engine-mysql-soft: rgba(59, 130, 246, 0.14);
   --engine-clickhouse: #f59e0b;
   --engine-clickhouse-soft: rgba(245, 158, 11, 0.14);
+  --engine-duckdb: #14b8a6;
+  --engine-duckdb-soft: rgba(20, 184, 166, 0.14);
 
   --env-prod: #f43f5e;
   --env-prod-soft: rgba(244, 63, 94, 0.15);
@@ -352,6 +356,8 @@
   --engine-mysql-soft: rgba(37, 99, 235, 0.11);
   --engine-clickhouse: #d97706;
   --engine-clickhouse-soft: rgba(217, 119, 6, 0.12);
+  --engine-duckdb: #0d9488;
+  --engine-duckdb-soft: rgba(13, 148, 136, 0.12);
 
   --env-prod: #e11d48;
   --env-prod-soft: rgba(225, 29, 72, 0.11);

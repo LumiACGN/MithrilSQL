@@ -12,7 +12,7 @@ import {
   TerminalSquare,
   Zap,
 } from 'lucide-vue-next';
-import { ENV_META, getConnectionAccent } from '@/types/connection';
+import { ENGINE_META, ENV_META, formatConnectionEndpoint, getConnectionAccent } from '@/types/connection';
 import { useConnectionsStore } from '@/stores/connections';
 import { useScriptsStore } from '@/stores/scripts';
 import { useUiStore } from '@/stores/ui';
@@ -24,7 +24,7 @@ interface SqlToken {
 }
 
 interface SqlTemplate {
-  readonly id: 'mysql' | 'clickhouse';
+  readonly id: 'mysql' | 'clickhouse' | 'duckdb';
   readonly label: string;
   readonly tabTitle: string;
   readonly subtitle: string;
@@ -32,7 +32,7 @@ interface SqlTemplate {
   readonly lines: readonly (readonly SqlToken[])[];
 }
 
-const SQL_TEMPLATES: Record<'mysql' | 'clickhouse', SqlTemplate> = {
+const SQL_TEMPLATES: Record<'mysql' | 'clickhouse' | 'duckdb', SqlTemplate> = {
   mysql: {
     id: 'mysql',
     label: 'MySQL',
@@ -142,6 +142,30 @@ LIMIT 30;`,
       [{ text: 'LIMIT', cls: 'sql-kw' }, { text: ' ' }, { text: '30', cls: 'sql-num' }, { text: ';', cls: 'sql-op' }],
     ],
   },
+  duckdb: {
+    id: 'duckdb',
+    label: 'DuckDB',
+    tabTitle: 'DuckDB 本地分析模板',
+    subtitle: 'DuckDB · read_parquet / duckdb_tables()',
+    sql: `-- 直接分析本地 Parquet / CSV / JSON 文件
+SELECT
+  table_name,
+  estimated_size AS est_rows,
+  column_count
+FROM duckdb_tables()
+ORDER BY estimated_size DESC
+LIMIT 50;`,
+    lines: [
+      [{ text: '-- 直接分析本地 Parquet / CSV / JSON 文件', cls: 'sql-comment' }],
+      [{ text: 'SELECT', cls: 'sql-kw' }],
+      [{ text: '  table_name' }, { text: ',', cls: 'sql-op' }],
+      [{ text: '  estimated_size ' }, { text: 'AS', cls: 'sql-kw' }, { text: ' est_rows' }, { text: ',', cls: 'sql-op' }],
+      [{ text: '  column_count' }],
+      [{ text: 'FROM', cls: 'sql-kw' }, { text: ' ' }, { text: 'duckdb_tables', cls: 'sql-fn' }, { text: '()' }],
+      [{ text: 'ORDER BY', cls: 'sql-kw' }, { text: ' estimated_size ' }, { text: 'DESC', cls: 'sql-kw' }],
+      [{ text: 'LIMIT', cls: 'sql-kw' }, { text: ' ' }, { text: '50', cls: 'sql-num' }, { text: ';', cls: 'sql-op' }],
+    ],
+  },
 };
 
 const KEY_HINTS = [
@@ -159,7 +183,7 @@ const scriptsStore = useScriptsStore();
 const workspace = useWorkspaceStore();
 
 const appVersion = __APP_VERSION__;
-const activeTemplate = ref<'mysql' | 'clickhouse'>('mysql');
+const activeTemplate = ref<'mysql' | 'clickhouse' | 'duckdb'>('mysql');
 const currentTemplate = computed(() => SQL_TEMPLATES[activeTemplate.value]);
 
 const showTacticalHud = computed(() => ui.decorEnabled && ui.theme !== 'dark');
@@ -205,7 +229,7 @@ async function openLocalScriptsWorkspace() {
 
       <!-- Top-Right Viewport Coordinate Bracket -->
       <div class="hidden md:flex items-center gap-2 absolute top-3.5 right-5 pointer-events-none font-mono-code text-[10px] tracking-[0.08em] text-[var(--text-muted)] opacity-75">
-        <span>ENGINES: MYSQL · CLICKHOUSE</span>
+        <span>ENGINES: MYSQL · CLICKHOUSE · DUCKDB</span>
         <span class="w-2.5 h-2.5 border-t border-r inline-block" style="border-color: var(--accent-secondary);"></span>
       </div>
 
@@ -217,7 +241,7 @@ async function openLocalScriptsWorkspace() {
 
       <!-- Bottom-Right Viewport Coordinate Bracket -->
       <div class="hidden md:flex items-center gap-2 absolute bottom-3.5 right-5 pointer-events-none font-mono-code text-[10px] tracking-[0.08em] text-[var(--text-muted)] opacity-70">
-        <span>PORT 3306 · HTTP 8123</span>
+        <span>3306 · 8123 · .DUCKDB</span>
         <span class="w-2.5 h-2.5 border-b border-r inline-block" style="border-color: var(--accent);"></span>
       </div>
 
@@ -374,7 +398,7 @@ async function openLocalScriptsWorkspace() {
                       color: var(--accent);
                     "
                   >
-                    <span>✦ UNIT.01 // DUAL-ENGINE SQL CONSOLE</span>
+                    <span>✦ UNIT.01 // TRI-ENGINE SQL CONSOLE</span>
                   </span>
                 </div>
 
@@ -393,10 +417,10 @@ async function openLocalScriptsWorkspace() {
 
                 <p class="text-[12.5px] text-[var(--text-secondary)]">
                   <template v-if="showTacticalHud">
-                    Ready to Cast · 秘银星穹双引擎 SQL 战术终端
+                    Ready to Cast · 秘银星穹三引擎 SQL 战术终端
                   </template>
                   <template v-else>
-                    轻量级 MySQL &amp; ClickHouse 桌面端 SQL 工作台
+                    轻量级 MySQL / ClickHouse / DuckDB 桌面端 SQL 工作台
                   </template>
                 </p>
               </div>
@@ -436,8 +460,8 @@ async function openLocalScriptsWorkspace() {
           </div>
         </section>
 
-        <!-- B. 3-Card Numbered SQL Quick-Start Matrix -->
-        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <!-- B. 2x2 Numbered SQL Quick-Start Matrix -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <!-- 01 MySQL -->
           <button
             type="button"
@@ -516,7 +540,46 @@ async function openLocalScriptsWorkspace() {
             </div>
           </button>
 
-          <!-- 03 Local .sql Workspace -->
+          <!-- 03 DuckDB -->
+          <button
+            type="button"
+            class="group relative rounded-xl border p-4 text-left transition-colors hover:border-[var(--accent)] hover:bg-[var(--bg-elevated)] flex flex-col gap-3 overflow-hidden"
+            style="background-color: var(--bg-surface); border-color: var(--border-subtle);"
+            @click="ui.openNewConnectionModal('duckdb')"
+          >
+            <span
+              class="absolute top-0 left-0 right-0 h-[1.5px] opacity-60 group-hover:opacity-100 transition-opacity"
+              style="background-color: var(--engine-duckdb);"
+            ></span>
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-mono-code text-[9.5px] tracking-[0.08em] text-[var(--text-muted)]">
+                03 // DUCKDB
+              </span>
+              <span
+                class="text-[9.5px] font-mono-code font-semibold px-1.5 py-[1px] rounded"
+                style="color: var(--engine-duckdb); background-color: var(--engine-duckdb-soft);"
+              >
+                DK · LOCAL
+              </span>
+            </div>
+            <div class="space-y-1.5">
+              <div
+                class="w-8 h-8 rounded-lg flex items-center justify-center border"
+                style="background-color: var(--engine-duckdb-soft); border-color: var(--border-subtle);"
+              >
+                <TerminalSquare class="w-4 h-4" style="color: var(--engine-duckdb);" :stroke-width="2" />
+              </div>
+              <div class="text-[13px] font-medium text-[var(--text-primary)] flex items-center justify-between gap-1">
+                <span class="truncate">接入 DuckDB</span>
+                <ArrowUpRight class="w-3.5 h-3.5 text-[var(--text-muted)] opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />
+              </div>
+              <p class="text-[11px] text-[var(--text-muted)] leading-snug">
+                嵌入式 / :memory: · 直查 Parquet / JSON
+              </p>
+            </div>
+          </button>
+
+          <!-- 04 Local .sql Workspace -->
           <button
             type="button"
             class="group relative rounded-xl border p-4 text-left transition-colors hover:border-[var(--accent)] hover:bg-[var(--bg-elevated)] flex flex-col gap-3 overflow-hidden"
@@ -529,7 +592,7 @@ async function openLocalScriptsWorkspace() {
             ></span>
             <div class="flex items-center justify-between gap-2">
               <span class="font-mono-code text-[9.5px] tracking-[0.08em] text-[var(--text-muted)]">
-                03 // GIT.SQL
+                04 // GIT.SQL
               </span>
               <span
                 class="text-[9.5px] font-mono-code font-semibold px-1.5 py-[1px] rounded"
@@ -581,19 +644,18 @@ async function openLocalScriptsWorkspace() {
                 ></span>
                 <span
                   class="text-[9px] font-mono-code font-semibold px-1 py-[0.5px] rounded shrink-0"
-                  :style="
-                    conn.engine === 'mysql'
-                      ? { color: 'var(--engine-mysql)', backgroundColor: 'var(--engine-mysql-soft)' }
-                      : { color: 'var(--engine-clickhouse)', backgroundColor: 'var(--engine-clickhouse-soft)' }
-                  "
+                  :style="{
+                    color: ENGINE_META[conn.engine].colorVar,
+                    backgroundColor: ENGINE_META[conn.engine].softVar,
+                  }"
                 >
-                  {{ conn.engine === 'mysql' ? 'MY' : 'CH' }}
+                  {{ ENGINE_META[conn.engine].short }}
                 </span>
                 <span class="text-[12px] font-medium text-[var(--text-primary)] truncate">
                   {{ conn.name }}
                 </span>
                 <span class="ml-auto text-[10px] font-mono-code text-[var(--text-muted)] truncate max-w-[100px]">
-                  {{ conn.host }}:{{ conn.port }}
+                  {{ formatConnectionEndpoint(conn) }}
                 </span>
                 <span
                   class="text-[9px] font-mono-code font-semibold px-1 py-[0.5px] rounded shrink-0"
@@ -659,6 +721,15 @@ async function openLocalScriptsWorkspace() {
                 @click="activeTemplate = 'clickhouse'"
               >
                 ClickHouse
+              </button>
+              <button
+                type="button"
+                class="px-2 py-[1.5px] rounded-[4px] transition-colors"
+                :class="activeTemplate === 'duckdb' ? 'font-semibold text-[var(--text-primary)]' : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'"
+                :style="activeTemplate === 'duckdb' ? { backgroundColor: 'var(--bg-surface)', color: 'var(--engine-duckdb)' } : {}"
+                @click="activeTemplate = 'duckdb'"
+              >
+                DuckDB
               </button>
             </div>
           </div>

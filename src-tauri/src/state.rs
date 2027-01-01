@@ -6,7 +6,7 @@ use sysinfo::{get_current_pid, ProcessesToUpdate, System};
 use tokio::sync::RwLock;
 use tokio_util::sync::CancellationToken;
 
-use crate::engines::{ClickHouseEngine, DatabaseEngine, MysqlEngine};
+use crate::engines::{ClickHouseEngine, DatabaseEngine, DuckDbEngine, MysqlEngine};
 use crate::error::{AppError, AppResult, ErrorCode};
 use crate::models::{ConnectionConfig, EngineType};
 use crate::storage::{keyring, SchemaCacheStore, SqliteStore};
@@ -53,6 +53,7 @@ impl AppState {
         match config.engine {
             EngineType::Mysql => Ok(Arc::new(MysqlEngine::new(config, password)?)),
             EngineType::Clickhouse => Ok(Arc::new(ClickHouseEngine::new(config, password)?)),
+            EngineType::Duckdb => Ok(Arc::new(DuckDbEngine::new(config)?)),
         }
     }
 
@@ -84,15 +85,17 @@ impl AppState {
         // Open SSH tunnel transparently before creating engine pool
         let mut effective_cfg = config.clone();
         let mut tunnel_id: Option<String> = None;
-        if let Some(ssh_cfg) = config.ssh.as_ref().filter(|s| s.enabled) {
-            let ssh_secret = keyring::get_ssh_secret(connection_id).unwrap_or(None);
-            let endpoint = self
-                .tunnel_provider
-                .open_tunnel(ssh_cfg, ssh_secret.as_deref(), &config.host, config.port)
-                .await?;
-            effective_cfg.host = endpoint.local_host;
-            effective_cfg.port = endpoint.local_port;
-            tunnel_id = Some(endpoint.tunnel_id);
+        if config.engine != EngineType::Duckdb {
+            if let Some(ssh_cfg) = config.ssh.as_ref().filter(|s| s.enabled) {
+                let ssh_secret = keyring::get_ssh_secret(connection_id).unwrap_or(None);
+                let endpoint = self
+                    .tunnel_provider
+                    .open_tunnel(ssh_cfg, ssh_secret.as_deref(), &config.host, config.port)
+                    .await?;
+                effective_cfg.host = endpoint.local_host;
+                effective_cfg.port = endpoint.local_port;
+                tunnel_id = Some(endpoint.tunnel_id);
+            }
         }
 
         let engine = match Self::build_engine(effective_cfg, password) {

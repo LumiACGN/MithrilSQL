@@ -104,6 +104,22 @@ export const MOCK_CONNECTIONS: ConnectionConfig[] = [
     readOnlyGuard: false,
     sortOrder: 5,
   },
+  {
+    id: 'duck-local',
+    name: 'DuckDB · Local Lab',
+    engine: 'duckdb',
+    env: 'local',
+    color: null,
+    host: ':memory:',
+    port: 0,
+    username: '',
+    defaultDatabase: 'main',
+    useTls: false,
+    hasPassword: false,
+    ssh: null,
+    readOnlyGuard: false,
+    sortOrder: 6,
+  },
 ];
 
 export const MOCK_DATABASES: Record<string, DatabaseInfo[]> = {
@@ -118,6 +134,7 @@ export const MOCK_DATABASES: Record<string, DatabaseInfo[]> = {
     { name: 'system', charset: null, tableCount: 2 },
   ],
   'ch-test': [{ name: 'events_lab', charset: null, tableCount: 2 }],
+  'duck-local': [{ name: 'main', charset: null, tableCount: 1 }],
 };
 
 export const MOCK_TABLES: Record<string, TableInfo[]> = {
@@ -152,6 +169,9 @@ export const MOCK_TABLES: Record<string, TableInfo[]> = {
   'ch-test::events_lab': [
     { name: 'ods_order_items_ch', tableType: 'BASE TABLE', engine: 'ReplacingMergeTree', approxRows: '12840000', comment: '订单商品行明细' },
     { name: 'agg_sku_trend', tableType: 'BASE TABLE', engine: 'AggregatingMergeTree', approxRows: '890400', comment: 'SKU 趋势物化表' },
+  ],
+  'duck-local::main': [
+    { name: 'events_parquet_lab', tableType: 'BASE TABLE', engine: 'DuckDB', approxRows: '42000', comment: '本地 Parquet / 内存分析表' },
   ],
 };
 
@@ -448,6 +468,32 @@ export function createMockQueryResult(
   const conn = MOCK_CONNECTIONS.find((c) => c.id === connectionId);
   if (conn?.engine === 'clickhouse') {
     return createClickHouseResult(queryId, limit, executedSql);
+  }
+  if (conn?.engine === 'duckdb') {
+    return {
+      queryId,
+      kind: 'rows',
+      columns: [
+        { name: 'id', rawType: 'BIGINT', logicalType: 'integer', nullable: false },
+        { name: 'engine', rawType: 'VARCHAR', logicalType: 'string', nullable: false },
+        { name: 'tags', rawType: 'VARCHAR[]', logicalType: 'array', nullable: true },
+        { name: 'meta', rawType: 'STRUCT(mode VARCHAR, zero_disk BOOLEAN)', logicalType: 'tuple', nullable: true },
+      ],
+      rows: [
+        ['9007199254740993', 'DuckDB', '["parquet","json"]', '{"mode":"embedded","zero_disk":true}'],
+        ['9007199254740994', 'DuckDB', '["olap","local"]', '{"mode":"in-memory","zero_disk":true}'],
+      ],
+      stats: {
+        elapsedMs: 3,
+        rowCount: 2,
+        affectedRows: null,
+        bytesRead: null,
+        rowsRead: null,
+        appliedLimit: limit,
+        truncated: false,
+      },
+      executedSql,
+    };
   }
   return createMysqlWideResult(queryId, limit, executedSql);
 }

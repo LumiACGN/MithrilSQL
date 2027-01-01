@@ -26,12 +26,14 @@ fn engine_to_str(engine: EngineType) -> &'static str {
     match engine {
         EngineType::Mysql => "mysql",
         EngineType::Clickhouse => "clickhouse",
+        EngineType::Duckdb => "duckdb",
     }
 }
 
 fn str_to_engine(s: &str) -> EngineType {
     match s {
         "clickhouse" => EngineType::Clickhouse,
+        "duckdb" => EngineType::Duckdb,
         _ => EngineType::Mysql,
     }
 }
@@ -694,11 +696,24 @@ mod tests {
                 ..sample_conn("c2", "Second CH", 2)
             })
             .unwrap();
+        store
+            .upsert_connection(&ConnectionConfig {
+                engine: EngineType::Duckdb,
+                env: EnvTag::Local,
+                host: ":memory:".to_string(),
+                port: 0,
+                username: String::new(),
+                default_database: Some("main".to_string()),
+                ..sample_conn("c3", "Third DuckDB", 3)
+            })
+            .unwrap();
 
         let list = store.list_connections().unwrap();
-        assert_eq!(list.len(), 2);
+        assert_eq!(list.len(), 3);
         assert_eq!(list[0].id, "c1");
         assert_eq!(list[1].engine, EngineType::Clickhouse);
+        assert_eq!(list[2].engine, EngineType::Duckdb);
+        assert_eq!(list[2].host, ":memory:");
 
         c1.name = "First Updated".to_string();
         store.upsert_connection(&c1).unwrap();
@@ -707,7 +722,7 @@ mod tests {
 
         store.delete_connection("c1").unwrap();
         assert!(store.get_connection("c1").unwrap().is_none());
-        assert_eq!(store.list_connections().unwrap().len(), 1);
+        assert_eq!(store.list_connections().unwrap().len(), 2);
     }
 
     #[test]

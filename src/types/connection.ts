@@ -1,4 +1,38 @@
-import type { EnvTag } from './ipc';
+import type { ConnectionConfig, EngineType, EnvTag } from './ipc';
+
+export interface EngineMeta {
+  readonly short: string;
+  readonly label: string;
+  readonly colorVar: string;
+  readonly softVar: string;
+}
+
+export const ENGINE_META: Record<EngineType, EngineMeta> = {
+  mysql: {
+    short: 'MY',
+    label: 'MySQL',
+    colorVar: 'var(--engine-mysql)',
+    softVar: 'var(--engine-mysql-soft)',
+  },
+  clickhouse: {
+    short: 'CH',
+    label: 'ClickHouse',
+    colorVar: 'var(--engine-clickhouse)',
+    softVar: 'var(--engine-clickhouse-soft)',
+  },
+  duckdb: {
+    short: 'DK',
+    label: 'DuckDB',
+    colorVar: 'var(--engine-duckdb)',
+    softVar: 'var(--engine-duckdb-soft)',
+  },
+};
+
+export function formatConnectionEndpoint(
+  conn: Pick<ConnectionConfig, 'engine' | 'host' | 'port'>,
+): string {
+  return conn.engine === 'duckdb' ? conn.host || ':memory:' : `${conn.host}:${conn.port}`;
+}
 
 export interface EnvMeta {
   readonly label: string;

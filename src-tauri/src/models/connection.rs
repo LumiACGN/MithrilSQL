@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 pub enum EngineType {
     Mysql,
     Clickhouse,
+    Duckdb,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

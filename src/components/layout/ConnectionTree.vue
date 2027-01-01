@@ -16,7 +16,7 @@ import {
   Unplug,
 } from 'lucide-vue-next';
 import { apiDisconnectConnection } from '@/api/tauri';
-import { ENV_META, getConnectionAccent } from '@/types/connection';
+import { ENGINE_META, ENV_META, formatConnectionEndpoint, getConnectionAccent } from '@/types/connection';
 import { useConnectionsStore } from '@/stores/connections';
 import { useUiStore } from '@/stores/ui';
 import { useWorkspaceStore } from '@/stores/workspace';
@@ -89,7 +89,7 @@ function getVisibleTables(connId: string, dbName: string) {
       <Database class="w-5 h-5 text-[var(--text-muted)] opacity-70" :stroke-width="1.6" />
       <div class="text-[12px] text-[var(--text-secondary)]">暂无数据库连接</div>
       <div class="text-[11px] text-[var(--text-muted)] leading-relaxed">
-        支持 MySQL 5.7/8.x 与 ClickHouse (HTTP 8123)
+        支持 MySQL / ClickHouse / DuckDB
       </div>
       <button
         type="button"
@@ -138,26 +138,18 @@ function getVisibleTables(connId: string, dbName: string) {
         <!-- Engine Badge -->
         <span
           class="text-[9.5px] font-mono-code font-semibold px-[4px] py-[0.5px] rounded shrink-0 border"
-          :style="
-            conn.engine === 'mysql'
-              ? {
-                  color: 'var(--engine-mysql)',
-                  backgroundColor: 'var(--engine-mysql-soft)',
-                  borderColor: 'var(--border-subtle)',
-                }
-              : {
-                  color: 'var(--engine-clickhouse)',
-                  backgroundColor: 'var(--engine-clickhouse-soft)',
-                  borderColor: 'var(--border-subtle)',
-                }
-          "
+          :style="{
+            color: ENGINE_META[conn.engine].colorVar,
+            backgroundColor: ENGINE_META[conn.engine].softVar,
+            borderColor: 'var(--border-subtle)',
+          }"
         >
-          {{ conn.engine === 'mysql' ? 'MY' : 'CH' }}
+          {{ ENGINE_META[conn.engine].short }}
         </span>
 
         <span
           class="truncate font-medium text-[var(--text-primary)] flex-1"
-          :title="`${conn.name} (${conn.host}:${conn.port})`"
+          :title="`${conn.name} (${formatConnectionEndpoint(conn)})`"
         >
           {{ conn.name }}
         </span>

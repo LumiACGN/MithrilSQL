@@ -349,7 +349,7 @@ ORDER BY total_gmv DESC;`;
       opts?.database ??
       conn?.defaultDatabase ??
       (baseConnId ? connStore.databasesByConn[baseConnId]?.[0]?.name : undefined) ??
-      '';
+      (conn?.engine === 'duckdb' ? 'main' : '');
 
     const id = `tab-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const sql = opts?.sql ?? `-- ${conn?.name ?? '未绑定连接'}\nSELECT 1 AS status;\n`;
@@ -396,7 +396,11 @@ ORDER BY total_gmv DESC;`;
   }
 
   function openQuickPreview(connectionId: string, database: string, table: string) {
-    const sql = `SELECT *\nFROM \`${database}\`.\`${table}\``;
+    const conn = useConnectionsStore().getById(connectionId);
+    const sql =
+      conn?.engine === 'duckdb'
+        ? `SELECT *\nFROM "${database.replace(/"/g, '""')}"."${table.replace(/"/g, '""')}"`
+        : `SELECT *\nFROM \`${database}\`.\`${table}\``;
     const tab = createQueryTab({
       connectionId,
       database,

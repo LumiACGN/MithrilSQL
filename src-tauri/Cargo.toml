@@ -1,9 +1,9 @@
 [package]
 name = "mithrilsql"
-version = "0.3.0"
+version = "0.4.0"
 description = "Ultra-lightweight MySQL & ClickHouse desktop SQL client"
 edition = "2021"
-rust-version = "1.77"
+rust-version = "1.88"
 
 [lib]
 name = "mithrilsql_lib"
@@ -33,6 +33,7 @@ chrono = { version = "0.4", features = ["serde"] }
 mysql_async = { version = "0.34", default-features = false, features = ["default-rustls"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "gzip"] }
 russh = { version = "0.67", default-features = false, features = ["aws-lc-rs", "flate2", "cipher-aes-cbc", "cipher-aes-ctr", "cipher-aes-gcm", "kex-dh", "kex-ecdh", "key-ecdsa", "key-rsa", "key-encryption", "hash-sha1"] }
+duckdb = { version = "1.20001", features = ["bundled", "parquet", "json"] }
 
 # Local metadata, schema cache & OS credential manager
 rusqlite = { version = "0.32", features = ["bundled"] }

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { reactive, ref, watch } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
 import { ChevronDown, FolderOpen, KeyRound, Lock, PlugZap, ShieldCheck, Trash2, X } from 'lucide-vue-next';
 import type { AppError, EngineType, EnvTag, SaveConnectionRequest, SshAuthType } from '@/types/ipc';
 import { ENV_META } from '@/types/connection';
@@ -73,12 +73,12 @@ watch(
       form.id = '';
       form.name = '';
       form.engine = initEngine;
-      form.env = 'dev';
-      form.host = '127.0.0.1';
-      form.port = initEngine === 'clickhouse' ? 8123 : 3306;
-      form.username = initEngine === 'clickhouse' ? 'default' : 'root';
+      form.env = initEngine === 'duckdb' ? 'local' : 'dev';
+      form.host = initEngine === 'duckdb' ? ':memory:' : '127.0.0.1';
+      form.port = initEngine === 'clickhouse' ? 8123 : initEngine === 'duckdb' ? 0 : 3306;
+      form.username = initEngine === 'clickhouse' ? 'default' : initEngine === 'duckdb' ? '' : 'root';
       form.password = '';
-      form.defaultDatabase = '';
+      form.defaultDatabase = initEngine === 'duckdb' ? 'main' : '';
       form.useTls = false;
       form.readOnlyGuard = false;
       form.sshEnabled = false;
@@ -93,12 +93,58 @@ watch(
   },
 );
 
+const isDuckdb = computed(() => form.engine === 'duckdb');
+
 function setEngine(engine: EngineType) {
   form.engine = engine;
   if (!form.id) {
-    form.port = engine === 'clickhouse' ? 8123 : 3306;
-    form.username = engine === 'clickhouse' ? 'default' : 'root';
+    if (engine === 'duckdb') {
+      form.env = 'local';
+      form.host = ':memory:';
+      form.port = 0;
+      form.username = '';
+      form.defaultDatabase = 'main';
+      form.useTls = false;
+      form.sshEnabled = false;
+      sshExpanded.value = false;
+    } else {
+      form.host = form.host === ':memory:' || !form.host ? '127.0.0.1' : form.host;
+      form.port = engine === 'clickhouse' ? 8123 : 3306;
+      form.username = engine === 'clickhouse' ? 'default' : 'root';
+      if (form.defaultDatabase === 'main') form.defaultDatabase = '';
+    }
   }
+}
+
+async function pickDuckdbFile() {
+  if (!isTauriRuntime()) {
+    ui.addToast('请在 Tauri 桌面端浏览本地 .duckdb 文件', 'info');
+    return;
+  }
+  try {
+    const { open } = await import('@tauri-apps/plugin-dialog');
+    const selected = await open({
+      multiple: false,
+      directory: false,
+      title: '选择 DuckDB 数据库文件 (.duckdb / .db)',
+      filters: [{ name: 'DuckDB Database', extensions: ['duckdb', 'db'] }],
+    });
+    if (selected && typeof selected === 'string') {
+      form.host = selected;
+    }
+  } catch (err) {
+    ui.addToast(`选择文件失败: ${String(err)}`, 'error', 2800);
+  }
+}
+
+function defaultConnectionName(): string {
+  if (form.engine === 'duckdb') {
+    const raw = form.host.trim() || ':memory:';
+    if (raw === ':memory:') return 'DuckDB (:memory:)';
+    const base = raw.split(/[\\/]/).pop() || raw;
+    return `DuckDB · ${base.replace(/\.(duckdb|db)$/i, '')}`;
+  }
+  return `${form.engine === 'clickhouse' ? 'ClickHouse' : 'MySQL'}@${form.host}`;
 }
 
 async function handleResetSshHostKey() {
@@ -134,31 +180,33 @@ async function pickPrivateKeyFile() {
 }
 
 function buildPayload(): SaveConnectionRequest {
+  const duck = form.engine === 'duckdb';
   return {
     id: form.id || null,
-    name: form.name.trim() || `${form.engine === 'clickhouse' ? 'ClickHouse' : 'MySQL'}@${form.host}`,
+    name: form.name.trim() || defaultConnectionName(),
     engine: form.engine,
     env: form.env,
     color: null,
-    host: form.host.trim(),
-    port: Number(form.port) || (form.engine === 'clickhouse' ? 8123 : 3306),
-    username: form.username.trim(),
-    password: form.password || null,
-    defaultDatabase: form.defaultDatabase.trim() || null,
-    useTls: form.useTls,
-    readOnlyGuard: form.readOnlyGuard || form.env === 'prod',
-    ssh: form.sshEnabled
-      ? {
-          enabled: true,
-          host: form.sshHost.trim(),
-          port: Number(form.sshPort) || 22,
-          username: form.sshUsername.trim(),
-          authType: form.sshAuthType,
-          privateKeyPath:
-            form.sshAuthType === 'privateKey' ? form.sshPrivateKeyPath.trim() || null : null,
-        }
-      : null,
-    sshSecret: form.sshEnabled && form.sshSecret ? form.sshSecret : null,
+    host: duck ? (form.host.trim() || ':memory:') : form.host.trim(),
+    port: duck ? 0 : Number(form.port) || (form.engine === 'clickhouse' ? 8123 : 3306),
+    username: duck ? '' : form.username.trim(),
+    password: duck ? null : form.password || null,
+    defaultDatabase: form.defaultDatabase.trim() || (duck ? 'main' : null),
+    useTls: duck ? false : form.useTls,
+    readOnlyGuard: duck ? form.readOnlyGuard : form.readOnlyGuard || form.env === 'prod',
+    ssh:
+      !duck && form.sshEnabled
+        ? {
+            enabled: true,
+            host: form.sshHost.trim(),
+            port: Number(form.sshPort) || 22,
+            username: form.sshUsername.trim(),
+            authType: form.sshAuthType,
+            privateKeyPath:
+              form.sshAuthType === 'privateKey' ? form.sshPrivateKeyPath.trim() || null : null,
+          }
+        : null,
+    sshSecret: !duck && form.sshEnabled && form.sshSecret ? form.sshSecret : null,
   };
 }
 
@@ -202,7 +250,7 @@ function handleDelete() {
 }
 
 async function handleSave() {
-  if (!form.host.trim()) {
+  if (!isDuckdb.value && !form.host.trim()) {
     ui.addToast('请填写主机地址', 'warn');
     return;
   }
@@ -258,10 +306,10 @@ async function handleSave() {
         <!-- Body -->
         <div class="p-4 overflow-y-auto space-y-3.5 text-[12px]">
           <!-- Engine Selector -->
-          <div class="grid grid-cols-2 gap-2">
+          <div class="grid grid-cols-3 gap-2">
             <button
               type="button"
-              class="h-[36px] rounded-lg border font-medium flex items-center justify-center gap-2 transition-colors"
+              class="h-[36px] rounded-lg border font-medium flex items-center justify-center gap-1.5 text-[11.5px] transition-colors"
               :style="
                 form.engine === 'mysql'
                   ? { backgroundColor: 'var(--engine-mysql-soft)', borderColor: 'var(--engine-mysql)', color: 'var(--engine-mysql)' }
@@ -269,11 +317,11 @@ async function handleSave() {
               "
               @click="setEngine('mysql')"
             >
-              MySQL 5.7 / 8.x
+              MySQL 5.7/8.x
             </button>
             <button
               type="button"
-              class="h-[36px] rounded-lg border font-medium flex items-center justify-center gap-2 transition-colors"
+              class="h-[36px] rounded-lg border font-medium flex items-center justify-center gap-1.5 text-[11.5px] transition-colors"
               :style="
                 form.engine === 'clickhouse'
                   ? { backgroundColor: 'var(--engine-clickhouse-soft)', borderColor: 'var(--engine-clickhouse)', color: 'var(--engine-clickhouse)' }
@@ -281,7 +329,19 @@ async function handleSave() {
               "
               @click="setEngine('clickhouse')"
             >
-              ClickHouse (HTTP 8123)
+              ClickHouse
+            </button>
+            <button
+              type="button"
+              class="h-[36px] rounded-lg border font-medium flex items-center justify-center gap-1.5 text-[11.5px] transition-colors"
+              :style="
+                form.engine === 'duckdb'
+                  ? { backgroundColor: 'var(--engine-duckdb-soft)', borderColor: 'var(--engine-duckdb)', color: 'var(--engine-duckdb)' }
+                  : { backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }
+              "
+              @click="setEngine('duckdb')"
+            >
+              DuckDB
             </button>
           </div>
 
@@ -292,7 +352,7 @@ async function handleSave() {
               <input
                 v-model="form.name"
                 type="text"
-                :placeholder="`${form.engine === 'clickhouse' ? 'ClickHouse' : 'MySQL'}@${form.host}`"
+                :placeholder="defaultConnectionName()"
                 class="w-full h-[30px] px-2.5 rounded-md border text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
                 style="background-color: var(--bg-elevated); border-color: var(--border-subtle);"
               />
@@ -326,83 +386,147 @@ async function handleSave() {
             </div>
           </div>
 
-          <!-- Host & Port -->
-          <div class="grid grid-cols-3 gap-2.5">
-            <label class="col-span-2 block space-y-1">
-              <span class="text-[11px] text-[var(--text-secondary)]">主机 (Host)</span>
-              <input
-                v-model="form.host"
-                type="text"
-                class="w-full h-[30px] px-2.5 rounded-md border font-mono-code text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
-                style="background-color: var(--bg-elevated); border-color: var(--border-subtle);"
-              />
-            </label>
-            <label class="block space-y-1">
-              <span class="text-[11px] text-[var(--text-secondary)]">端口 (Port)</span>
-              <input
-                v-model.number="form.port"
-                type="number"
-                class="w-full h-[30px] px-2.5 rounded-md border font-mono-code text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
-                style="background-color: var(--bg-elevated); border-color: var(--border-subtle);"
-              />
-            </label>
-          </div>
-
-          <!-- User & Password -->
-          <div class="grid grid-cols-2 gap-2.5">
-            <label class="block space-y-1">
-              <span class="text-[11px] text-[var(--text-secondary)]">用户名</span>
-              <input
-                v-model="form.username"
-                type="text"
-                class="w-full h-[30px] px-2.5 rounded-md border font-mono-code text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
-                style="background-color: var(--bg-elevated); border-color: var(--border-subtle);"
-              />
-            </label>
-            <label class="block space-y-1">
-              <span class="text-[11px] text-[var(--text-secondary)] flex items-center gap-1">
-                密码
-                <ShieldCheck class="w-3 h-3 text-[#10b981]" title="存储于 Windows 凭据管理器，不明文落盘" />
+          <!-- DuckDB Local File / Memory Fields -->
+          <template v-if="isDuckdb">
+            <div class="space-y-1">
+              <span class="text-[11px] text-[var(--text-secondary)] block">
+                数据库文件 / 内存模式
               </span>
-              <input
-                v-model="form.password"
-                type="password"
-                :placeholder="form.id ? '留空保持不变' : '存入系统密钥链'"
-                class="w-full h-[30px] px-2.5 rounded-md border text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
-                style="background-color: var(--bg-elevated); border-color: var(--border-subtle);"
-              />
-            </label>
-          </div>
+              <div class="flex items-center gap-1.5">
+                <input
+                  v-model="form.host"
+                  type="text"
+                  placeholder=":memory: 或 C:\data\analytics.duckdb"
+                  class="flex-1 min-w-0 h-[30px] px-2.5 rounded-md border font-mono-code text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
+                  style="background-color: var(--bg-elevated); border-color: var(--border-subtle);"
+                />
+                <button
+                  type="button"
+                  title="切换为纯内存临时库"
+                  class="h-[30px] px-2 rounded-md border font-mono-code text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] shrink-0"
+                  style="background-color: var(--bg-elevated); border-color: var(--border-subtle);"
+                  @click="form.host = ':memory:'"
+                >
+                  :memory:
+                </button>
+                <button
+                  type="button"
+                  title="选择本地 .duckdb / .db 文件"
+                  class="h-[30px] px-2.5 rounded-md border text-[11.5px] flex items-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] shrink-0"
+                  style="background-color: var(--bg-elevated); border-color: var(--border-subtle);"
+                  @click="pickDuckdbFile"
+                >
+                  <FolderOpen class="w-3.5 h-3.5" />
+                  浏览
+                </button>
+              </div>
+              <p class="text-[10.5px] text-[var(--text-muted)] pt-0.5">
+                支持直接查询本地 Parquet / CSV / JSON 文件（内置扩展，零外部依赖）。
+              </p>
+            </div>
 
-          <!-- Default DB & Toggles -->
-          <div class="grid grid-cols-2 gap-2.5 items-end">
-            <label class="block space-y-1">
-              <span class="text-[11px] text-[var(--text-secondary)]">默认数据库（可选）</span>
-              <input
-                v-model="form.defaultDatabase"
-                type="text"
-                placeholder="留空自动加载列表"
-                class="w-full h-[30px] px-2.5 rounded-md border font-mono-code text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
-                style="background-color: var(--bg-elevated); border-color: var(--border-subtle);"
-              />
-            </label>
-            <div class="flex items-center gap-4 h-[30px]">
-              <label class="flex items-center gap-1.5 cursor-pointer text-[var(--text-secondary)]">
-                <input v-model="form.useTls" type="checkbox" class="accent-[var(--accent)]" />
-                <span>TLS / HTTPS</span>
+            <div class="grid grid-cols-2 gap-2.5 items-end">
+              <label class="block space-y-1">
+                <span class="text-[11px] text-[var(--text-secondary)]">默认 Schema</span>
+                <input
+                  v-model="form.defaultDatabase"
+                  type="text"
+                  placeholder="main"
+                  class="w-full h-[30px] px-2.5 rounded-md border font-mono-code text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
+                  style="background-color: var(--bg-elevated); border-color: var(--border-subtle);"
+                />
               </label>
-              <label class="flex items-center gap-1.5 cursor-pointer text-[var(--text-secondary)]">
-                <input v-model="form.readOnlyGuard" type="checkbox" class="accent-[var(--env-prod)]" />
-                <span>写保护</span>
+              <div class="flex items-center h-[30px]">
+                <label
+                  class="flex items-center gap-1.5 cursor-pointer text-[var(--text-secondary)]"
+                  title="允许与其他进程并发只读访问同一 .duckdb 文件"
+                >
+                  <input v-model="form.readOnlyGuard" type="checkbox" class="accent-[var(--engine-duckdb)]" />
+                  <span>只读模式 (Read-Only)</span>
+                </label>
+              </div>
+            </div>
+          </template>
+
+          <!-- Network Engine Fields (MySQL / ClickHouse) -->
+          <template v-else>
+            <!-- Host & Port -->
+            <div class="grid grid-cols-3 gap-2.5">
+              <label class="col-span-2 block space-y-1">
+                <span class="text-[11px] text-[var(--text-secondary)]">主机 (Host)</span>
+                <input
+                  v-model="form.host"
+                  type="text"
+                  class="w-full h-[30px] px-2.5 rounded-md border font-mono-code text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                  style="background-color: var(--bg-elevated); border-color: var(--border-subtle);"
+                />
+              </label>
+              <label class="block space-y-1">
+                <span class="text-[11px] text-[var(--text-secondary)]">端口 (Port)</span>
+                <input
+                  v-model.number="form.port"
+                  type="number"
+                  class="w-full h-[30px] px-2.5 rounded-md border font-mono-code text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                  style="background-color: var(--bg-elevated); border-color: var(--border-subtle);"
+                />
               </label>
             </div>
-          </div>
 
-          <!-- Collapsible SSH Tunnel (Built-in russh) -->
-          <div
-            class="rounded-lg border overflow-hidden"
-            style="border-color: var(--border-subtle); background-color: var(--bg-sidebar);"
-          >
+            <!-- User & Password -->
+            <div class="grid grid-cols-2 gap-2.5">
+              <label class="block space-y-1">
+                <span class="text-[11px] text-[var(--text-secondary)]">用户名</span>
+                <input
+                  v-model="form.username"
+                  type="text"
+                  class="w-full h-[30px] px-2.5 rounded-md border font-mono-code text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                  style="background-color: var(--bg-elevated); border-color: var(--border-subtle);"
+                />
+              </label>
+              <label class="block space-y-1">
+                <span class="text-[11px] text-[var(--text-secondary)] flex items-center gap-1">
+                  密码
+                  <ShieldCheck class="w-3 h-3 text-[#10b981]" title="存储于 Windows 凭据管理器，不明文落盘" />
+                </span>
+                <input
+                  v-model="form.password"
+                  type="password"
+                  :placeholder="form.id ? '留空保持不变' : '存入系统密钥链'"
+                  class="w-full h-[30px] px-2.5 rounded-md border text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
+                  style="background-color: var(--bg-elevated); border-color: var(--border-subtle);"
+                />
+              </label>
+            </div>
+
+            <!-- Default DB & Toggles -->
+            <div class="grid grid-cols-2 gap-2.5 items-end">
+              <label class="block space-y-1">
+                <span class="text-[11px] text-[var(--text-secondary)]">默认数据库（可选）</span>
+                <input
+                  v-model="form.defaultDatabase"
+                  type="text"
+                  placeholder="留空自动加载列表"
+                  class="w-full h-[30px] px-2.5 rounded-md border font-mono-code text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
+                  style="background-color: var(--bg-elevated); border-color: var(--border-subtle);"
+                />
+              </label>
+              <div class="flex items-center gap-4 h-[30px]">
+                <label class="flex items-center gap-1.5 cursor-pointer text-[var(--text-secondary)]">
+                  <input v-model="form.useTls" type="checkbox" class="accent-[var(--accent)]" />
+                  <span>TLS / HTTPS</span>
+                </label>
+                <label class="flex items-center gap-1.5 cursor-pointer text-[var(--text-secondary)]">
+                  <input v-model="form.readOnlyGuard" type="checkbox" class="accent-[var(--env-prod)]" />
+                  <span>写保护</span>
+                </label>
+              </div>
+            </div>
+
+            <!-- Collapsible SSH Tunnel (Built-in russh) -->
+            <div
+              class="rounded-lg border overflow-hidden"
+              style="border-color: var(--border-subtle); background-color: var(--bg-sidebar);"
+            >
             <button
               type="button"
               class="w-full px-3 py-2 flex items-center justify-between text-[11.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -527,6 +651,7 @@ async function handleSave() {
               </template>
             </div>
           </div>
+          </template>
 
           <!-- Test Feedback -->
           <div

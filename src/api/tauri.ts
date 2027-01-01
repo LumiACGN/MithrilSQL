@@ -104,12 +104,18 @@ export async function apiDeleteConnection(connectionId: string): Promise<void> {
 export async function apiTestConnection(req: SaveConnectionRequest): Promise<ConnectionTestResult> {
   return callLive('test_connection', { req }, async () => {
     await new Promise((r) => setTimeout(r, 260));
-    const version = req.engine === 'clickhouse' ? 'ClickHouse 24.3.2 (HTTP 8123)' : 'MySQL 8.0.36';
+    const version =
+      req.engine === 'clickhouse'
+        ? 'ClickHouse 24.3.2 (HTTP 8123)'
+        : req.engine === 'duckdb'
+          ? 'DuckDB 1.2 (Embedded)'
+          : 'MySQL 8.0.36';
+    const target = req.engine === 'duckdb' ? req.host || ':memory:' : `${req.host}:${req.port}`;
     return {
       ok: true,
       latencyMs: 14 + Math.floor(Math.random() * 24),
       serverVersion: version,
-      message: `Mock 连通性验证成功 · ${req.host}:${req.port}`,
+      message: `Mock 连通性验证成功 · ${target}`,
     };
   });
 }

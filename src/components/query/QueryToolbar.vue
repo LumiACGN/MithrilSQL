@@ -13,7 +13,7 @@ import {
   Search,
   Square,
 } from 'lucide-vue-next';
-import { ENV_META, getConnectionAccent } from '@/types/connection';
+import { ENGINE_META, ENV_META, formatConnectionEndpoint, getConnectionAccent } from '@/types/connection';
 import { LIMIT_OPTIONS, type LimitOption } from '@/types/query';
 import { useConnectionsStore } from '@/stores/connections';
 import { useUiStore } from '@/stores/ui';
@@ -165,13 +165,12 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', handleOutsideCli
           <span
             v-if="activeConn"
             class="text-[9.5px] font-mono-code font-semibold px-1 rounded shrink-0"
-            :style="
-              activeConn.engine === 'mysql'
-                ? { color: 'var(--engine-mysql)', backgroundColor: 'var(--engine-mysql-soft)' }
-                : { color: 'var(--engine-clickhouse)', backgroundColor: 'var(--engine-clickhouse-soft)' }
-            "
+            :style="{
+              color: ENGINE_META[activeConn.engine].colorVar,
+              backgroundColor: ENGINE_META[activeConn.engine].softVar,
+            }"
           >
-            {{ activeConn.engine === 'mysql' ? 'MY' : 'CH' }}
+            {{ ENGINE_META[activeConn.engine].short }}
           </span>
           <span class="truncate">{{ activeConn?.name ?? '选择连接' }}</span>
           <ChevronDown class="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
@@ -224,7 +223,7 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', handleOutsideCli
                   </span>
                 </div>
                 <div class="text-[10.5px] font-mono-code text-[var(--text-muted)] truncate">
-                  {{ conn.host }}:{{ conn.port }} · {{ conn.engine }}
+                  {{ formatConnectionEndpoint(conn) }} · {{ conn.engine }}
                 </div>
               </div>
               <Check

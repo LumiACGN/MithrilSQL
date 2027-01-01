@@ -14,7 +14,7 @@ import {
   Unplug,
 } from 'lucide-vue-next';
 import type { QueryHistoryEntry } from '@/types/ipc';
-import { getConnectionAccent } from '@/types/connection';
+import { ENGINE_META, formatConnectionEndpoint, getConnectionAccent } from '@/types/connection';
 import { apiDisconnectAllConnections, apiListQueryHistory } from '@/api/tauri';
 import { getAllCachedTables, schemaIndexVersion } from '@/composables/useSchemaIndex';
 import { useConnectionsStore } from '@/stores/connections';
@@ -218,8 +218,8 @@ const allItems = computed<PaletteItem[]>(() => {
       group: 'connection',
       groupLabel: '连接',
       label: conn.name,
-      sublabel: `${conn.host}:${conn.port}`,
-      hint: conn.engine === 'clickhouse' ? 'CH' : 'MY',
+      sublabel: formatConnectionEndpoint(conn),
+      hint: ENGINE_META[conn.engine].short,
       accent: getConnectionAccent(conn.env, conn.color),
       action: () => {
         const qTab = workspace.activeQueryTab;

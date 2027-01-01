@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { Activity, Loader2, Lock } from 'lucide-vue-next';
-import { ENV_META, getConnectionAccent } from '@/types/connection';
+import { ENV_META, formatConnectionEndpoint, getConnectionAccent } from '@/types/connection';
 import { formatBytes, formatCompactCount } from '@/types/query';
 import { useConnectionsStore } from '@/stores/connections';
 import { useUiStore } from '@/stores/ui';
@@ -49,8 +49,8 @@ const manaLevel = computed(() => {
             class="w-[7px] h-[7px] rounded-full"
             :style="{ backgroundColor: getConnectionAccent(activeConn.env, activeConn.color) }"
           ></span>
-          <span class="font-mono-code text-[var(--text-primary)]">
-            {{ activeConn.host }}:{{ activeConn.port }}
+          <span class="font-mono-code text-[var(--text-primary)] truncate max-w-[260px]" :title="formatConnectionEndpoint(activeConn)">
+            {{ formatConnectionEndpoint(activeConn) }}
           </span>
         </span>
 
@@ -73,7 +73,13 @@ const manaLevel = computed(() => {
         </span>
 
         <span class="hidden md:inline font-mono-code text-[var(--text-muted)]">
-          {{ activeConn.engine === 'clickhouse' ? 'ClickHouse HTTP 8123' : 'MySQL 8.0' }}
+          {{
+            activeConn.engine === 'clickhouse'
+              ? 'ClickHouse HTTP 8123'
+              : activeConn.engine === 'duckdb'
+                ? (activeConn.readOnlyGuard ? 'DuckDB Embedded (RO)' : 'DuckDB Embedded')
+                : 'MySQL 8.0'
+          }}
         </span>
       </template>
       <span v-else class="text-[var(--text-muted)]">无活动连接</span>

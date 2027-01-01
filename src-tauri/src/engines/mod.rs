@@ -1,4 +1,5 @@
 pub mod clickhouse;
+pub mod duckdb;
 pub mod limit;
 pub mod mysql;
 
@@ -12,10 +13,11 @@ use crate::models::{
 };
 
 pub use clickhouse::ClickHouseEngine;
+pub use duckdb::DuckDbEngine;
 pub use mysql::MysqlEngine;
 
-/// Unified engine contract implemented by MySQL (`mysql_async`) and
-/// ClickHouse (HTTP 8123 streaming via `reqwest`).
+/// Unified engine contract implemented by MySQL (`mysql_async`),
+/// ClickHouse (HTTP 8123 streaming via `reqwest`), and embedded DuckDB.
 #[async_trait]
 pub trait DatabaseEngine: Send + Sync {
     async fn test_connection(&self) -> AppResult<ConnectionTestResult>;

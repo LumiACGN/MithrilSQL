@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>轻若秘银 · 快如星辉</strong><br />
-  面向 MySQL 5.7/8.x 与 ClickHouse 的超轻量、低内存、二次元战术 HUD 桌面端 SQL 客户端
+  面向 MySQL 5.7/8.x、ClickHouse 与嵌入式 DuckDB 的超轻量、低内存、二次元战术 HUD 桌面端 SQL 客户端
 </p>
 
 <p align="center">
@@ -15,6 +15,7 @@
   <img src="https://img.shields.io/badge/Vue-3.5-4FC08D?style=flat-square&logo=vuedotjs&logoColor=white" alt="Vue 3" />
   <img src="https://img.shields.io/badge/MySQL-5.7%20%2F%208.x-4479A1?style=flat-square&logo=mysql&logoColor=white" alt="MySQL" />
   <img src="https://img.shields.io/badge/ClickHouse-HTTP%208123-FFCC01?style=flat-square&logo=clickhouse&logoColor=111" alt="ClickHouse" />
+  <img src="https://img.shields.io/badge/DuckDB-Embedded-14B8A6?style=flat-square&logo=duckdb&logoColor=white" alt="DuckDB" />
   <img src="https://img.shields.io/badge/License-MIT-7DD3FC?style=flat-square" alt="MIT License" />
   <a href="https://github.com/LumiACGN/MithrilSQL/actions/workflows/ci.yml"><img src="https://github.com/LumiACGN/MithrilSQL/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
 </p>
@@ -34,10 +35,11 @@
 ## 核心特性
 
 - **极致轻量，启动秒开**：单二进制体量仅 **~9.6 MB**，空闲常驻内存目标控制在 **120 MB** 以内；内置后台空闲连接池与 SSH 隧道自动回收机制（15 分钟闲置自动释放）。
-- **专注双引擎，精度零损失**：
+- **专注三引擎，精度零损失**：
   - **MySQL 5.7 / 8.x**（`mysql_async` + 纯 Rust `rustls`，零 OpenSSL 依赖）
   - **ClickHouse HTTP 8123**（流式 `JSONCompactEachRowWithNamesAndTypes` + gzip，完整保留 `Array`、`Tuple`、`Map`、`LowCardinality`、`DateTime64` 与扫描统计）
-  - 所有 `BIGINT` / `Int64` / `UInt64` / `Decimal` 统一以字符串传输，彻底杜绝 JavaScript `Number` 精度截断。
+  - **DuckDB 嵌入式分析引擎**（静态内置 `bundled` + **`parquet` / `json` 扩展**，支持本地 `.duckdb` 文件与 `:memory:` 纯内存库、只读并发打开、直接查询 Parquet / CSV / JSON 文件及原生 `InterruptHandle` 取消查询）
+  - 所有 `BIGINT` / `HUGEINT` / `Int64` / `UInt64` / `Decimal` 统一以字符串传输，彻底杜绝 JavaScript `Number` 精度截断。
 - **万行宽表 60fps 丝滑滚动**：基于 `@tanstack/vue-virtual` 实现**行列双向虚拟滚动**；查询结果集存入非响应式 `Map` + `Object.freeze` + `shallowRef`，严禁 Vue 深层代理。
 - **安全护栏与真取消查询**：
   - 未显式编写顶层 `LIMIT` 的 `SELECT` 语句默认自动注入安全 `LIMIT N+1` 保护（支持 `200 / 500 / 1000 / 无限制` 切换），并在截断时显性提示。
@@ -60,12 +62,12 @@
 
 ## 下载与使用（Windows / macOS / Linux）
 
-前往 [GitHub Releases](https://github.com/LumiACGN/MithrilSQL/releases) 下载最新 **`v0.3.0`** 版本：
+前往 [GitHub Releases](https://github.com/LumiACGN/MithrilSQL/releases) 下载最新 **`v0.4.0`** 版本：
 
 | 安装包 | 说明 | 适用场景 |
 |---|---|---|
-| `MithrilSQL_0.3.0_x64-setup.exe` | NSIS 安装版（**当前用户模式，无需管理员权限**，自动检测 WebView2） | 日常长期使用、开始菜单快捷方式 |
-| `MithrilSQL_0.3.0_windows_x64_portable.zip` | 绿色免安装版，解压即运行单个 `mithrilsql.exe` | U 盘随身携带、临时环境、免安装 |
+| `MithrilSQL_0.4.0_x64-setup.exe` | NSIS 安装版（**当前用户模式，无需管理员权限**，自动检测 WebView2） | 日常长期使用、开始菜单快捷方式 |
+| `MithrilSQL_0.4.0_windows_x64_portable.zip` | 绿色免安装版，解压即运行单个 `mithrilsql.exe` | U 盘随身携带、临时环境、免安装 |
 
 ### 跨平台构建（macOS / Linux）
 仓库已配置 GitHub Actions 多平台自动化发布工作流（`.github/workflows/release.yml`），后续推送 `v*` 标签将自动构建并上传以下产物至 GitHub Releases：
@@ -146,7 +148,7 @@ pnpm tauri build
 - **桌面底座**：Tauri v2 · Rust · Tokio
 - **前端界面**：Vite · TypeScript (`strict: true`) · Vue 3 (`<script setup>`) · Pinia · Tailwind CSS v4 · Lucide Icons
 - **编辑器与表格**：CodeMirror 6（按需引入） · `@tanstack/vue-virtual`
-- **引擎与存储**：`mysql_async` · `reqwest` · `russh` · `rusqlite` (bundled) · `keyring`
+- **引擎与存储**：`mysql_async` · `reqwest` · `duckdb (bundled + parquet + json)` · `russh` · `rusqlite` (bundled) · `keyring`
 
 ## 许可证
 

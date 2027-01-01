@@ -112,28 +112,30 @@ pub async fn test_connection(
     let mut target_port = req.port;
     let mut temp_tunnel_id: Option<String> = None;
 
-    if let Some(ssh_cfg) = req.ssh.as_ref().filter(|s| s.enabled) {
-        let ssh_secret = if let Some(ref s) = req.ssh_secret {
-            if !s.is_empty() {
-                Some(s.clone())
+    if req.engine != crate::models::EngineType::Duckdb {
+        if let Some(ssh_cfg) = req.ssh.as_ref().filter(|s| s.enabled) {
+            let ssh_secret = if let Some(ref s) = req.ssh_secret {
+                if !s.is_empty() {
+                    Some(s.clone())
+                } else if let Some(id) = existing_id {
+                    keyring::get_ssh_secret(id).unwrap_or(None)
+                } else {
+                    None
+                }
             } else if let Some(id) = existing_id {
                 keyring::get_ssh_secret(id).unwrap_or(None)
             } else {
                 None
-            }
-        } else if let Some(id) = existing_id {
-            keyring::get_ssh_secret(id).unwrap_or(None)
-        } else {
-            None
-        };
+            };
 
-        let endpoint = state
-            .tunnel_provider
-            .open_tunnel(ssh_cfg, ssh_secret.as_deref(), &target_host, target_port)
-            .await?;
-        target_host = endpoint.local_host;
-        target_port = endpoint.local_port;
-        temp_tunnel_id = Some(endpoint.tunnel_id);
+            let endpoint = state
+                .tunnel_provider
+                .open_tunnel(ssh_cfg, ssh_secret.as_deref(), &target_host, target_port)
+                .await?;
+            target_host = endpoint.local_host;
+            target_port = endpoint.local_port;
+            temp_tunnel_id = Some(endpoint.tunnel_id);
+        }
     }
 
     let temp_cfg = ConnectionConfig {

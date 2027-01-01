@@ -16,7 +16,7 @@ export interface AppError {
   readonly detail: string | null;
 }
 
-export type EngineType = 'mysql' | 'clickhouse';
+export type EngineType = 'mysql' | 'clickhouse' | 'duckdb';
 export type EnvTag = 'prod' | 'staging' | 'bi' | 'test' | 'dev' | 'local';
 export type SshAuthType = 'password' | 'privateKey';
 

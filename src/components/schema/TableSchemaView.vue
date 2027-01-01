@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { Check, Copy, Play, RefreshCw } from 'lucide-vue-next';
+import { ENGINE_META } from '@/types/connection';
 import { tokenizeSqlDdl } from '@/utils/cellFormatter';
 import { copyToClipboard } from '@/utils/export';
 import { useConnectionsStore } from '@/stores/connections';
@@ -88,10 +89,10 @@ function keyBadgeStyle(role: string | null): Record<string, string> {
           v-if="schema"
           class="text-[10.5px] font-mono-code px-2 py-[1.5px] rounded border shrink-0"
           :style="
-            conn?.engine === 'clickhouse'
+            conn
               ? {
-                  color: 'var(--engine-clickhouse)',
-                  backgroundColor: 'var(--engine-clickhouse-soft)',
+                  color: ENGINE_META[conn.engine].colorVar,
+                  backgroundColor: ENGINE_META[conn.engine].softVar,
                   borderColor: 'var(--border-subtle)',
                 }
               : {

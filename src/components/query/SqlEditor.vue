@@ -15,7 +15,7 @@ import {
   historyKeymap,
   indentWithTab,
 } from '@codemirror/commands';
-import { MySQL, StandardSQL, sql as sqlLang } from '@codemirror/lang-sql';
+import { MySQL, PostgreSQL, StandardSQL, sql as sqlLang } from '@codemirror/lang-sql';
 import {
   HighlightStyle,
   bracketMatching,
@@ -122,7 +122,7 @@ function makeThemeExtension(mode: ThemeMode) {
 
 function makeSqlExtension(engine: EngineType) {
   return sqlLang({
-    dialect: engine === 'mysql' ? MySQL : StandardSQL,
+    dialect: engine === 'mysql' ? MySQL : engine === 'duckdb' ? PostgreSQL : StandardSQL,
     upperCaseKeywords: false,
   });
 }

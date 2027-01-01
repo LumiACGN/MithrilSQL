@@ -18,6 +18,9 @@ const mysqlCount = computed(
 const chCount = computed(
   () => connStore.connections.filter((c) => c.engine === 'clickhouse').length,
 );
+const duckCount = computed(
+  () => connStore.connections.filter((c) => c.engine === 'duckdb').length,
+);
 
 function onPrimaryAction() {
   if (ui.sidebarMode === 'connections') {
@@ -126,6 +129,10 @@ function onPrimaryAction() {
         <span class="inline-flex items-center gap-1" title="ClickHouse 已配置实例数">
           <span class="w-[5px] h-[5px] rounded-full" style="background-color: var(--engine-clickhouse);"></span>
           <span>CH {{ chCount }}</span>
+        </span>
+        <span class="inline-flex items-center gap-1" title="DuckDB 已配置实例数">
+          <span class="w-[5px] h-[5px] rounded-full" style="background-color: var(--engine-duckdb);"></span>
+          <span>DK {{ duckCount }}</span>
         </span>
       </div>
 

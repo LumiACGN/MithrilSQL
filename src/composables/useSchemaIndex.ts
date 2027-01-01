@@ -56,6 +56,15 @@ const CLICKHOUSE_KEYWORDS = [
   'multiIf', 'ifNull', 'coalesce', 'FORMAT JSONEachRow', 'SETTINGS', 'FINAL',
 ];
 
+const DUCKDB_KEYWORDS = [
+  'SELECT', 'FROM', 'WHERE', 'GROUP BY', 'ORDER BY', 'HAVING', 'LIMIT',
+  'INNER JOIN', 'LEFT JOIN', 'RIGHT JOIN', 'QUALIFY', 'EXCLUDE', 'REPLACE',
+  'SUMMARIZE', 'DESCRIBE', 'SHOW TABLES', 'INSTALL', 'LOAD', 'ATTACH', 'COPY',
+  'read_parquet', 'read_csv_auto', 'read_json_auto', 'duckdb_tables()',
+  'strftime', 'strptime', 'regexp_matches', 'list_agg', 'unnest', 'epoch_ms',
+  'COALESCE', 'IFNULL', 'COUNT(*)', 'MEDIAN', 'QUANTILE_CONT',
+];
+
 /**
  * Stores a flattened, deeply frozen completion index per connection so
  * CodeMirror 6 autocomplete responds in 0ms without blocking on network I/O.
@@ -185,11 +194,17 @@ function extractReferencedTables(sql: string): {
 }
 
 function getKeywordOptions(engine: EngineType): IndexedCompletionOption[] {
-  const list = engine === 'clickhouse' ? CLICKHOUSE_KEYWORDS : MYSQL_KEYWORDS;
+  const list =
+    engine === 'clickhouse'
+      ? CLICKHOUSE_KEYWORDS
+      : engine === 'duckdb'
+        ? DUCKDB_KEYWORDS
+        : MYSQL_KEYWORDS;
+  const detail = engine === 'clickhouse' ? 'CH' : engine === 'duckdb' ? 'DK' : 'SQL';
   return list.map((kw) => ({
     label: kw,
     type: 'keyword',
-    detail: engine === 'clickhouse' ? 'CH' : 'SQL',
+    detail,
     boost: 2,
   }));
 }
@@ -212,7 +227,7 @@ export function querySchemaCompletions(opts: {
 
   // Case 1: Qualified completion after `something.` (database, table, or alias)
   if (opts.dotTarget) {
-    const target = opts.dotTarget.replace(/`/g, '').toLowerCase();
+    const target = opts.dotTarget.replace(/[`"]/g, '').toLowerCase();
 
     // 1a. Alias or table name -> columns
     const aliasRef = aliases.get(target);
