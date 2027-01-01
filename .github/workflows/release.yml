@@ -5,6 +5,11 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release tag to upload assets to (e.g. v0.3.0)'
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -72,6 +77,7 @@ jobs:
       - name: Build Tauri bundles
         env:
           APPIMAGE_EXTRACT_AND_RUN: "1"
+          CI: "true"
         run: pnpm tauri build --target ${{ matrix.rust_target }} --bundles ${{ matrix.bundles }}
 
       - name: Stage Windows artifacts
@@ -113,7 +119,7 @@ jobs:
   publish:
     name: Publish GitHub Release
     needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
     runs-on: ubuntu-latest
     steps:
       - name: Download all platform artifacts
@@ -125,8 +131,15 @@ jobs:
       - name: List staged release assets
         run: ls -lh release-assets/
 
-      - name: Create / update GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          files: release-assets/*
-          generate_release_notes: true
+      - name: Upload assets to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: |
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $RELEASE_TAG exists — uploading assets with --clobber..."
+            gh release upload "$RELEASE_TAG" release-assets/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            echo "Creating new release $RELEASE_TAG..."
+            gh release create "$RELEASE_TAG" release-assets/* --repo "$GITHUB_REPOSITORY" --title "MithrilSQL $RELEASE_TAG" --generate-notes
+          fi
