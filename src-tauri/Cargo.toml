@@ -36,7 +36,7 @@ russh = { version = "0.67", default-features = false, features = ["aws-lc-rs", "
 
 # Local metadata, schema cache & OS credential manager
 rusqlite = { version = "0.32", features = ["bundled"] }
-keyring = { version = "3", features = ["windows-native", "apple-native", "sync-secret-service"] }
+keyring = { version = "3", features = ["windows-native", "apple-native", "sync-secret-service", "crypto-rust"] }
 
 # Minimal RSS process memory reporting
 sysinfo = { version = "0.33", default-features = false, features = ["system"] }

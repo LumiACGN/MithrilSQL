@@ -1,0 +1,132 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows-x64
+            os: windows-latest
+            rust_target: x86_64-pc-windows-msvc
+            bundles: nsis
+          - name: macos-aarch64
+            os: macos-latest
+            rust_target: aarch64-apple-darwin
+            bundles: dmg
+          - name: macos-x64
+            os: macos-latest
+            rust_target: x86_64-apple-darwin
+            bundles: dmg
+          - name: linux-x64
+            os: ubuntu-22.04
+            rust_target: x86_64-unknown-linux-gnu
+            bundles: deb,appimage
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux system dependencies
+        if: matrix.os == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libdbus-1-dev \
+            pkg-config
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> target"
+          key: ${{ matrix.name }}
+
+      - name: Build Tauri bundles
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: pnpm tauri build --target ${{ matrix.rust_target }} --bundles ${{ matrix.bundles }}
+
+      - name: Stage Windows artifacts
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path release-assets | Out-Null
+          $ver = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $nsisDir = "src-tauri/target/${{ matrix.rust_target }}/release/bundle/nsis"
+          $exePath = "src-tauri/target/${{ matrix.rust_target }}/release/mithrilsql.exe"
+          Copy-Item "$nsisDir/*.exe" -Destination release-assets/
+          Compress-Archive -Path $exePath -DestinationPath "release-assets/MithrilSQL_${ver}_windows_x64_portable.zip" -Force
+          Get-ChildItem release-assets/
+
+      - name: Stage macOS artifacts
+        if: matrix.os == 'macos-latest'
+        shell: bash
+        run: |
+          mkdir -p release-assets
+          cp "src-tauri/target/${{ matrix.rust_target }}/release/bundle/dmg/"*.dmg release-assets/
+          ls -lh release-assets/
+
+      - name: Stage Linux artifacts
+        if: matrix.os == 'ubuntu-22.04'
+        shell: bash
+        run: |
+          mkdir -p release-assets
+          cp "src-tauri/target/${{ matrix.rust_target }}/release/bundle/deb/"*.deb release-assets/
+          cp "src-tauri/target/${{ matrix.rust_target }}/release/bundle/appimage/"*.AppImage release-assets/
+          ls -lh release-assets/
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-assets-${{ matrix.name }}
+          path: release-assets/
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: List staged release assets
+        run: ls -lh release-assets/
+
+      - name: Create / update GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-assets/*
+          generate_release_notes: true

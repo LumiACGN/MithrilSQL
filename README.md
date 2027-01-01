@@ -16,6 +16,7 @@
   <img src="https://img.shields.io/badge/MySQL-5.7%20%2F%208.x-4479A1?style=flat-square&logo=mysql&logoColor=white" alt="MySQL" />
   <img src="https://img.shields.io/badge/ClickHouse-HTTP%208123-FFCC01?style=flat-square&logo=clickhouse&logoColor=111" alt="ClickHouse" />
   <img src="https://img.shields.io/badge/License-MIT-7DD3FC?style=flat-square" alt="MIT License" />
+  <a href="https://github.com/LumiACGN/MithrilSQL/actions/workflows/ci.yml"><img src="https://github.com/LumiACGN/MithrilSQL/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
 </p>
 
 <p align="center">
@@ -32,7 +33,7 @@
 
 ## 核心特性
 
-- **极致轻量，启动秒开**：单二进制体量仅 **~8.5 MB**，空闲常驻内存目标控制在 **120 MB** 以内；内置后台空闲连接池与 SSH 隧道自动回收机制（15 分钟闲置自动释放）。
+- **极致轻量，启动秒开**：单二进制体量仅 **~9.6 MB**，空闲常驻内存目标控制在 **120 MB** 以内；内置后台空闲连接池与 SSH 隧道自动回收机制（15 分钟闲置自动释放）。
 - **专注双引擎，精度零损失**：
   - **MySQL 5.7 / 8.x**（`mysql_async` + 纯 Rust `rustls`，零 OpenSSL 依赖）
   - **ClickHouse HTTP 8123**（流式 `JSONCompactEachRowWithNamesAndTypes` + gzip，完整保留 `Array`、`Tuple`、`Map`、`LowCardinality`、`DateTime64` 与扫描统计）
@@ -57,7 +58,7 @@
   - 结果集右侧抽屉支持**零点击自动识别**与**剥洋葱式多层链式解码**（如 `RAW › Base64 › PHP › JSON`）；按 `Ctrl+Shift+T` 呼出独立转换工作台，实时转换并支持 `⇄` 双向互换。
   - **100% 纯内存阅后即焚**（零落盘、零日志泄露、关闭即销毁 CodeMirror 6 实例与缓冲区），Gzip/Zlib 解压内置 **`10 MB` 流式上限防炸弹保护**，超大文本（> 256 KB）与二进制运算自动卸载至 Rust 后台线程。
 
-## 下载与使用（Windows）
+## 下载与使用（Windows / macOS / Linux）
 
 前往 [GitHub Releases](https://github.com/LumiACGN/MithrilSQL/releases) 下载最新 **`v0.3.0`** 版本：
 
@@ -65,6 +66,11 @@
 |---|---|---|
 | `MithrilSQL_0.3.0_x64-setup.exe` | NSIS 安装版（**当前用户模式，无需管理员权限**，自动检测 WebView2） | 日常长期使用、开始菜单快捷方式 |
 | `MithrilSQL_0.3.0_windows_x64_portable.zip` | 绿色免安装版，解压即运行单个 `mithrilsql.exe` | U 盘随身携带、临时环境、免安装 |
+
+### 跨平台构建（macOS / Linux）
+仓库已配置 GitHub Actions 多平台自动化发布工作流（`.github/workflows/release.yml`），后续推送 `v*` 标签将自动构建并上传以下产物至 GitHub Releases：
+- **macOS**：Apple Silicon（`aarch64.dmg`）与 Intel（`x64.dmg`）。若首次打开提示“无法验证开发者”，可执行 `xattr -cr /Applications/MithrilSQL.app` 或在「系统设置 → 隐私与安全性」中放行。
+- **Linux**：Debian/Ubuntu 安装包（`.deb`）与通用免安装镜像（`.AppImage`）。
 
 ### 重要提示
 - **环境依赖**：仅依赖 Windows 10 / 11 系统内置的 **Microsoft Edge WebView2 Runtime**，无需安装 Java、Node.js 或 Rust。
@@ -101,6 +107,11 @@
 ### `Light` 蔚蓝铂银主题（日系浅色科技感）
 <p align="center">
   <img src="./docs/preview-light.jpg" alt="MithrilSQL Light Theme" width="100%" />
+</p>
+
+### Mithril Transmuter 秘银文本转换工作台（`Ctrl + Shift + T`）
+<p align="center">
+  <img src="./docs/preview-transmuter.jpg" alt="MithrilSQL Transmuter Workbench" width="100%" />
 </p>
 
 ## 本地开发与构建
