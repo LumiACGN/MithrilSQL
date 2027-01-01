@@ -41,8 +41,8 @@ pub async fn get_schema_cache_snapshot(
     state: State<'_, AppState>,
     connection_id: String,
 ) -> AppResult<Option<SchemaCacheSnapshot>> {
-    // 0ms local SQLite read — never hits the network.
-    state.sqlite.get_schema_cache_snapshot(&connection_id)
+    // 0ms local SQLite read from AppData\Local cache — never hits the network.
+    state.schema_cache.get_schema_cache_snapshot(&connection_id)
 }
 
 #[tauri::command]
@@ -65,11 +65,11 @@ pub async fn refresh_schema_cache(
     let saved = if let Some(db_name) = target_db {
         if let Some(db_snap) = fetched.databases.into_iter().find(|d| d.name == db_name) {
             state
-                .sqlite
+                .schema_cache
                 .merge_database_schema_cache(&connection_id, db_snap)?
         } else {
             state
-                .sqlite
+                .schema_cache
                 .merge_database_schema_cache(
                     &connection_id,
                     crate::models::CachedDatabaseSnapshot {
@@ -79,7 +79,7 @@ pub async fn refresh_schema_cache(
                 )?
         }
     } else {
-        state.sqlite.upsert_schema_cache_snapshot(&fetched)?;
+        state.schema_cache.upsert_schema_cache_snapshot(&fetched)?;
         fetched
     };
 

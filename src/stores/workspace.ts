@@ -697,6 +697,17 @@ ORDER BY total_gmv DESC;`;
     uiStore.addToast(`已保存 ${tab.title}`, 'success', 1600);
   }
 
+  function clearConnectionSchemaCache(connectionId: string) {
+    const prefix = `${connectionId}::`;
+    for (const key of Array.from(schemaStore.keys())) {
+      if (key.startsWith(prefix)) schemaStore.delete(key);
+    }
+    const tab = activeTab.value;
+    if (tab?.connectionId === connectionId) {
+      syncActiveShallowRefs();
+    }
+  }
+
   return {
     tabs,
     activeTabId,
@@ -727,5 +738,6 @@ ORDER BY total_gmv DESC;`;
     saveActiveScript,
     loadTableSchemaForTab,
     loadQuickSchema,
+    clearConnectionSchemaCache,
   };
 });

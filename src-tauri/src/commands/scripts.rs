@@ -120,7 +120,10 @@ pub async fn bind_script_connection(
     connection_id: String,
     database: Option<String>,
 ) -> AppResult<ScriptBinding> {
-    let norm = fs_scripts::normalize_path_str(Path::new(&path));
+    let roots = state.sqlite.list_script_roots()?;
+    let canon = fs_scripts::ensure_within_roots(Path::new(&path), &roots)?;
+    fs_scripts::ensure_sql_file(&canon)?;
+    let norm = fs_scripts::normalize_path_str(&canon);
     let binding = ScriptBinding {
         path: norm,
         connection_id,

@@ -39,7 +39,13 @@ const testResult = ref<{ ok: boolean; text: string } | null>(null);
 watch(
   () => ui.connectionModalOpen,
   (open) => {
-    if (!open) return;
+    if (!open) {
+      // Immediately clear plaintext secrets from JS heap when closing the modal
+      form.password = '';
+      form.sshSecret = '';
+      testResult.value = null;
+      return;
+    }
     testResult.value = null;
     const edit = ui.editingConnection;
     if (edit) {
@@ -191,6 +197,8 @@ async function handleSave() {
   saving.value = true;
   try {
     const saved = await connStore.saveConnection(buildPayload());
+    form.password = '';
+    form.sshSecret = '';
     ui.addToast(`已保存连接 ${saved.name}`, 'success');
     ui.closeConnectionModal();
   } catch (err) {

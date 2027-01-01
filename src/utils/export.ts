@@ -50,13 +50,17 @@ export function formatResultAsInsertSql(
   rowIndices: readonly number[],
   tableName = 'target_table',
 ): string {
-  const colNames = result.columns.map((c) => `\`${c.name}\``).join(', ');
+  const safeTable = tableName
+    .split('.')
+    .map((part) => `\`${part.replace(/`/g, '``')}\``)
+    .join('.');
+  const colNames = result.columns.map((c) => `\`${c.name.replace(/`/g, '``')}\``).join(', ');
   return rowIndices
     .map((idx) => {
       const row = result.rows[idx];
       if (!row) return '';
       const values = result.columns.map((col, cIdx) => sqlLiteral(row[cIdx] ?? null, col)).join(', ');
-      return `INSERT INTO ${tableName} (${colNames}) VALUES (${values});`;
+      return `INSERT INTO ${safeTable} (${colNames}) VALUES (${values});`;
     })
     .filter(Boolean)
     .join('\n');

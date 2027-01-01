@@ -76,18 +76,25 @@ function formatActiveSql() {
 
 let ramTimer: number | undefined;
 let unlistenSchema: UnlistenFn | undefined;
+let disposed = false;
 
 onMounted(async () => {
   await connStore.loadAll();
   await scriptsStore.loadTree();
   workspace.initWelcomeTabs();
 
-  if (isTauriRuntime()) {
-    unlistenSchema = await listen<SchemaCacheSnapshot>('schema:updated', (event) => {
+  if (isTauriRuntime() && !disposed) {
+    const unlisten = await listen<SchemaCacheSnapshot>('schema:updated', (event) => {
       updateSchemaIndex(event.payload);
     });
+    if (disposed) {
+      unlisten();
+    } else {
+      unlistenSchema = unlisten;
+    }
   }
 
+  if (disposed) return;
   const refreshRam = async () => {
     try {
       ui.processRamMb = await apiGetProcessMemoryMb();
@@ -100,8 +107,10 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
+  disposed = true;
   if (ramTimer !== undefined) window.clearInterval(ramTimer);
   unlistenSchema?.();
+  unlistenSchema = undefined;
 });
 </script>
 

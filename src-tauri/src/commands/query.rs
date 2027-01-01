@@ -1,13 +1,42 @@
+use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Instant;
 
 use chrono::Utc;
 use tauri::State;
+use tokio::sync::RwLock;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::error::{AppResult, ErrorCode};
 use crate::models::{ExecuteQueryRequest, QueryHistoryEntry, QueryResult};
 use crate::state::{ActiveQueryEntry, AppState};
+
+struct ActiveQueryGuard {
+    map: Arc<RwLock<HashMap<String, ActiveQueryEntry>>>,
+    query_id: Option<String>,
+}
+
+impl ActiveQueryGuard {
+    fn disarm(&mut self) {
+        self.query_id = None;
+    }
+}
+
+impl Drop for ActiveQueryGuard {
+    fn drop(&mut self) {
+        if let Some(qid) = self.query_id.take() {
+            if let Ok(mut map) = self.map.try_write() {
+                map.remove(&qid);
+            } else {
+                let map = Arc::clone(&self.map);
+                tokio::spawn(async move {
+                    map.write().await.remove(&qid);
+                });
+            }
+        }
+    }
+}
 
 #[tauri::command]
 pub async fn execute_query(
@@ -28,6 +57,10 @@ pub async fn execute_query(
             },
         );
     }
+    let mut query_guard = ActiveQueryGuard {
+        map: Arc::clone(&state.active_queries),
+        query_id: Some(req.query_id.clone()),
+    };
 
     let outcome = engine.execute_query(&req, cancel_token).await;
 
@@ -35,6 +68,7 @@ pub async fn execute_query(
         let mut map = state.active_queries.write().await;
         map.remove(&req.query_id);
     }
+    query_guard.disarm();
 
     // Record query history best-effort
     let elapsed_ms = match &outcome {

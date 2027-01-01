@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -20,11 +21,40 @@ use crate::models::{
     TableSchema,
 };
 
+const HARD_MAX_ROWS: usize = 50_000;
+const HARD_MAX_BYTES: usize = 64 * 1024 * 1024;
+
 pub struct MysqlEngine {
     pool: Pool,
     default_database: Option<String>,
     /// Active query_id -> MySQL server thread_id (used for zero-RTT `KILL QUERY`).
-    active_threads: RwLock<HashMap<String, u32>>,
+    active_threads: Arc<RwLock<HashMap<String, u32>>>,
+}
+
+struct ActiveThreadGuard {
+    map: Arc<RwLock<HashMap<String, u32>>>,
+    query_id: Option<String>,
+}
+
+impl ActiveThreadGuard {
+    fn disarm(&mut self) {
+        self.query_id = None;
+    }
+}
+
+impl Drop for ActiveThreadGuard {
+    fn drop(&mut self) {
+        if let Some(qid) = self.query_id.take() {
+            if let Ok(mut map) = self.map.try_write() {
+                map.remove(&qid);
+            } else {
+                let map = Arc::clone(&self.map);
+                tokio::spawn(async move {
+                    map.write().await.remove(&qid);
+                });
+            }
+        }
+    }
 }
 
 fn map_mysql_err(err: mysql_async::Error) -> AppError {
@@ -44,11 +74,8 @@ fn map_mysql_err(err: mysql_async::Error) -> AppError {
 }
 
 fn escape_ident(name: &str) -> String {
-    format!("`{}`", name.replace('`', "``"))
-}
-
-fn escape_sql_str(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('\'', "''")
+    let cleaned = name.replace('\0', "");
+    format!("`{}`", cleaned.replace('`', "``"))
 }
 
 fn classify_mysql_column(col: &mysql_async::Column) -> (String, LogicalType) {
@@ -246,7 +273,7 @@ impl MysqlEngine {
         Ok(Self {
             pool,
             default_database: config.default_database,
-            active_threads: RwLock::new(HashMap::new()),
+            active_threads: Arc::new(RwLock::new(HashMap::new())),
         })
     }
 
@@ -331,14 +358,16 @@ impl DatabaseEngine for MysqlEngine {
 
     async fn list_tables(&self, database: &str) -> AppResult<Vec<TableInfo>> {
         let mut conn = self.get_conn().await?;
-        let escaped = escape_sql_str(database);
-        let sql = format!(
-            "SELECT TABLE_NAME, TABLE_TYPE, ENGINE, TABLE_ROWS, TABLE_COMMENT
-             FROM information_schema.TABLES
-             WHERE TABLE_SCHEMA = '{escaped}'
-             ORDER BY TABLE_NAME"
-        );
-        let rows: Vec<Row> = conn.query(sql).await.map_err(map_mysql_err)?;
+        let rows: Vec<Row> = conn
+            .exec(
+                "SELECT TABLE_NAME, TABLE_TYPE, ENGINE, TABLE_ROWS, TABLE_COMMENT
+                 FROM information_schema.TABLES
+                 WHERE TABLE_SCHEMA = ?
+                 ORDER BY TABLE_NAME",
+                (database,),
+            )
+            .await
+            .map_err(map_mysql_err)?;
         let mut out = Vec::with_capacity(rows.len());
         for row in rows {
             let Some(name) = row_str(&row, 0) else {
@@ -357,17 +386,18 @@ impl DatabaseEngine for MysqlEngine {
 
     async fn get_table_schema(&self, database: &str, table: &str) -> AppResult<TableSchema> {
         let mut conn = self.get_conn().await?;
-        let db_esc = escape_sql_str(database);
-        let tb_esc = escape_sql_str(table);
 
-        // Table meta
-        let meta_sql = format!(
-            "SELECT ENGINE, TABLE_COLLATION, TABLE_COMMENT
-             FROM information_schema.TABLES
-             WHERE TABLE_SCHEMA = '{db_esc}' AND TABLE_NAME = '{tb_esc}'
-             LIMIT 1"
-        );
-        let meta_row: Option<Row> = conn.query_first(meta_sql).await.map_err(map_mysql_err)?;
+        // Table meta (parameterized)
+        let meta_row: Option<Row> = conn
+            .exec_first(
+                "SELECT ENGINE, TABLE_COLLATION, TABLE_COMMENT
+                 FROM information_schema.TABLES
+                 WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
+                 LIMIT 1",
+                (database, table),
+            )
+            .await
+            .map_err(map_mysql_err)?;
         let engine = meta_row
             .as_ref()
             .and_then(|r| row_str(r, 0))
@@ -378,14 +408,17 @@ impl DatabaseEngine for MysqlEngine {
             .and_then(|r| row_str(r, 2))
             .filter(|c| !c.is_empty());
 
-        // Columns
-        let cols_sql = format!(
-            "SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_KEY, COLUMN_DEFAULT, EXTRA, COLUMN_COMMENT
-             FROM information_schema.COLUMNS
-             WHERE TABLE_SCHEMA = '{db_esc}' AND TABLE_NAME = '{tb_esc}'
-             ORDER BY ORDINAL_POSITION"
-        );
-        let col_rows: Vec<Row> = conn.query(cols_sql).await.map_err(map_mysql_err)?;
+        // Columns (parameterized)
+        let col_rows: Vec<Row> = conn
+            .exec(
+                "SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_KEY, COLUMN_DEFAULT, EXTRA, COLUMN_COMMENT
+                 FROM information_schema.COLUMNS
+                 WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
+                 ORDER BY ORDINAL_POSITION",
+                (database, table),
+            )
+            .await
+            .map_err(map_mysql_err)?;
         let mut columns = Vec::with_capacity(col_rows.len());
         let mut primary_cols = Vec::new();
         for row in col_rows {
@@ -405,14 +438,17 @@ impl DatabaseEngine for MysqlEngine {
             });
         }
 
-        // Indexes
-        let idx_sql = format!(
-            "SELECT INDEX_NAME, COLUMN_NAME, INDEX_TYPE, NON_UNIQUE, INDEX_COMMENT
-             FROM information_schema.STATISTICS
-             WHERE TABLE_SCHEMA = '{db_esc}' AND TABLE_NAME = '{tb_esc}'
-             ORDER BY INDEX_NAME, SEQ_IN_INDEX"
-        );
-        let idx_rows: Vec<Row> = conn.query(idx_sql).await.map_err(map_mysql_err)?;
+        // Indexes (parameterized)
+        let idx_rows: Vec<Row> = conn
+            .exec(
+                "SELECT INDEX_NAME, COLUMN_NAME, INDEX_TYPE, NON_UNIQUE, INDEX_COMMENT
+                 FROM information_schema.STATISTICS
+                 WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
+                 ORDER BY INDEX_NAME, SEQ_IN_INDEX",
+                (database, table),
+            )
+            .await
+            .map_err(map_mysql_err)?;
         let mut idx_map: Vec<(String, Vec<String>, String, bool, Option<String>)> = Vec::new();
         for row in idx_rows {
             let idx_name = row_str(&row, 0).unwrap_or_default();
@@ -470,21 +506,33 @@ impl DatabaseEngine for MysqlEngine {
         target_database: Option<&str>,
     ) -> AppResult<SchemaCacheSnapshot> {
         let mut conn = self.get_conn().await?;
-        let where_clause = match target_database.map(str::trim).filter(|s| !s.is_empty()) {
-            Some(db) => format!("c.TABLE_SCHEMA = '{}'", escape_sql_str(db)),
-            None => "c.TABLE_SCHEMA NOT IN ('information_schema','mysql','performance_schema','sys')"
-                .to_string(),
+        let rows: Vec<Row> = match target_database.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(db) => conn
+                .exec(
+                    "SELECT c.TABLE_SCHEMA, c.TABLE_NAME, t.TABLE_COMMENT, c.COLUMN_NAME, c.COLUMN_TYPE, c.COLUMN_COMMENT
+                     FROM information_schema.COLUMNS c
+                     LEFT JOIN information_schema.TABLES t
+                       ON t.TABLE_SCHEMA = c.TABLE_SCHEMA AND t.TABLE_NAME = c.TABLE_NAME
+                     WHERE c.TABLE_SCHEMA = ?
+                     ORDER BY c.TABLE_SCHEMA, c.TABLE_NAME, c.ORDINAL_POSITION
+                     LIMIT 50000",
+                    (db,),
+                )
+                .await
+                .map_err(map_mysql_err)?,
+            None => conn
+                .query(
+                    "SELECT c.TABLE_SCHEMA, c.TABLE_NAME, t.TABLE_COMMENT, c.COLUMN_NAME, c.COLUMN_TYPE, c.COLUMN_COMMENT
+                     FROM information_schema.COLUMNS c
+                     LEFT JOIN information_schema.TABLES t
+                       ON t.TABLE_SCHEMA = c.TABLE_SCHEMA AND t.TABLE_NAME = c.TABLE_NAME
+                     WHERE c.TABLE_SCHEMA NOT IN ('information_schema','mysql','performance_schema','sys')
+                     ORDER BY c.TABLE_SCHEMA, c.TABLE_NAME, c.ORDINAL_POSITION
+                     LIMIT 50000",
+                )
+                .await
+                .map_err(map_mysql_err)?,
         };
-        let sql = format!(
-            "SELECT c.TABLE_SCHEMA, c.TABLE_NAME, t.TABLE_COMMENT, c.COLUMN_NAME, c.COLUMN_TYPE, c.COLUMN_COMMENT
-             FROM information_schema.COLUMNS c
-             LEFT JOIN information_schema.TABLES t
-               ON t.TABLE_SCHEMA = c.TABLE_SCHEMA AND t.TABLE_NAME = c.TABLE_NAME
-             WHERE {where_clause}
-             ORDER BY c.TABLE_SCHEMA, c.TABLE_NAME, c.ORDINAL_POSITION
-             LIMIT 50000"
-        );
-        let rows: Vec<Row> = conn.query(sql).await.map_err(map_mysql_err)?;
 
         let mut db_map: BTreeMap<String, BTreeMap<String, (Option<String>, Vec<CachedColumnSnapshot>)>> =
             BTreeMap::new();
@@ -559,6 +607,10 @@ impl DatabaseEngine for MysqlEngine {
             let mut map = self.active_threads.write().await;
             map.insert(req.query_id.clone(), thread_id);
         }
+        let mut thread_guard = ActiveThreadGuard {
+            map: Arc::clone(&self.active_threads),
+            query_id: Some(req.query_id.clone()),
+        };
 
         let outcome: AppResult<QueryResult> = async {
             let mut result = tokio::select! {
@@ -609,6 +661,7 @@ impl DatabaseEngine for MysqlEngine {
             let columns: Vec<ColumnMeta> = raw_cols.iter().map(|(m, _)| m.clone()).collect();
             let col_types: Vec<ColumnType> = raw_cols.iter().map(|(_, t)| *t).collect();
             let mut rows: Vec<Vec<Option<String>>> = Vec::new();
+            let mut approx_bytes: usize = 0;
             let mut truncated = false;
 
             {
@@ -635,10 +688,18 @@ impl DatabaseEngine for MysqlEngine {
                             break;
                         }
                     }
+                    if rows.len() >= HARD_MAX_ROWS || approx_bytes >= HARD_MAX_BYTES {
+                        truncated = true;
+                        break;
+                    }
                     let mut out_row = Vec::with_capacity(columns.len());
                     for (i, col_meta) in columns.iter().enumerate() {
                         let val = row.get::<Value, _>(i).unwrap_or(Value::NULL);
-                        out_row.push(value_to_option_string(val, col_meta, col_types[i]));
+                        let cell = value_to_option_string(val, col_meta, col_types[i]);
+                        if let Some(ref s) = cell {
+                            approx_bytes = approx_bytes.saturating_add(s.len());
+                        }
+                        out_row.push(cell);
                     }
                     rows.push(out_row);
                 }
@@ -670,6 +731,7 @@ impl DatabaseEngine for MysqlEngine {
             let mut map = self.active_threads.write().await;
             map.remove(&req.query_id);
         }
+        thread_guard.disarm();
 
         if matches!(&outcome, Err(e) if e.code == ErrorCode::Cancelled) {
             self.kill_thread(thread_id).await;

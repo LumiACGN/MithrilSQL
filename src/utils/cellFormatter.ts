@@ -127,24 +127,39 @@ export function inspectCellValue(raw: string | null, logicalType: LogicalType): 
   };
 }
 
-/**
- * Lightweight regex-based SQL syntax highlighter for static DDL previews.
- */
-export function highlightSqlHtml(sql: string): string {
-  const escaped = sql
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
+export interface SqlDdlToken {
+  readonly text: string;
+  readonly cls?: string;
+}
 
+/**
+ * Pure data tokenizer for static DDL previews (rendered strictly via Vue text
+ * interpolation — ZERO `v-html` / XSS surface anywhere in the app).
+ */
+export function tokenizeSqlDdl(sql: string): SqlDdlToken[] {
   const tokenRe =
     /(--[^\n]*|#[^\n]*|\/\*[\s\S]*?\*\/)|('(?:\\.|''|[^'\\])*')|(\b(?:CREATE|TABLE|VIEW|IF|NOT|EXISTS|PRIMARY|KEY|UNIQUE|ENGINE|DEFAULT|CHARSET|COLLATE|COMMENT|PARTITION|ORDER|BY|SETTINGS|AUTO_INCREMENT|UNSIGNED|NULL|SELECT|FROM|WHERE|AND|OR|GROUP|HAVING|LIMIT|ASC|DESC|AS|ON|JOIN|LEFT|RIGHT|INNER|INSERT|INTO|VALUES|UPDATE|SET|DELETE|DROP|ALTER|INDEX|TTL|CODEC)\b)|(\b(?:UInt8|UInt16|UInt32|UInt64|Int8|Int16|Int32|Int64|Float32|Float64|Decimal|String|FixedString|LowCardinality|Nullable|Array|Tuple|Date|Date32|DateTime|DateTime64|varchar|char|text|longtext|tinyint|smallint|int|bigint|json|timestamp|datetime)\b)|(\b\d+(?:\.\d+)?\b)/gi;
 
-  return escaped.replace(tokenRe, (match, comment, str, kw, typ, num) => {
-    if (comment) return `<span class="sql-comment">${match}</span>`;
-    if (str) return `<span class="sql-str">${match}</span>`;
-    if (kw) return `<span class="sql-kw">${match}</span>`;
-    if (typ) return `<span class="sql-type">${match}</span>`;
-    if (num) return `<span class="sql-num">${match}</span>`;
-    return match;
-  });
+  const tokens: SqlDdlToken[] = [];
+  let lastIndex = 0;
+
+  for (const match of sql.matchAll(tokenRe)) {
+    const start = match.index ?? 0;
+    if (start > lastIndex) {
+      tokens.push({ text: sql.slice(lastIndex, start) });
+    }
+    const text = match[0];
+    if (match[1]) tokens.push({ text, cls: 'sql-comment' });
+    else if (match[2]) tokens.push({ text, cls: 'sql-str' });
+    else if (match[3]) tokens.push({ text, cls: 'sql-kw' });
+    else if (match[4]) tokens.push({ text, cls: 'sql-type' });
+    else if (match[5]) tokens.push({ text, cls: 'sql-num' });
+    else tokens.push({ text });
+    lastIndex = start + text.length;
+  }
+
+  if (lastIndex < sql.length) {
+    tokens.push({ text: sql.slice(lastIndex) });
+  }
+  return tokens;
 }

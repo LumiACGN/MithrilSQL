@@ -83,6 +83,7 @@ pub async fn delete_connection(
     state.invalidate_engine(&connection_id).await;
     let _ = keyring::delete_db_password(&connection_id);
     let _ = keyring::delete_ssh_secret(&connection_id);
+    let _ = state.schema_cache.delete_connection_cache(&connection_id);
     state.sqlite.delete_connection(&connection_id)
 }
 

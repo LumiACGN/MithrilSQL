@@ -55,17 +55,17 @@
 
 ## 下载与使用（Windows）
 
-前往 [GitHub Releases](https://github.com/LumiACGN/MithrilSQL/releases) 下载最新 **`v0.2.0`** 版本：
+前往 [GitHub Releases](https://github.com/LumiACGN/MithrilSQL/releases) 下载最新 **`v0.2.1`** 版本：
 
 | 安装包 | 说明 | 适用场景 |
 |---|---|---|
-| `MithrilSQL_0.2.0_x64-setup.exe` | NSIS 安装版（**当前用户模式，无需管理员权限**，自动检测 WebView2） | 日常长期使用、开始菜单快捷方式 |
-| `MithrilSQL_0.2.0_windows_x64_portable.zip` | 绿色免安装版，解压即运行单个 `mithrilsql.exe` | U 盘随身携带、临时环境、免安装 |
+| `MithrilSQL_0.2.1_x64-setup.exe` | NSIS 安装版（**当前用户模式，无需管理员权限**，自动检测 WebView2） | 日常长期使用、开始菜单快捷方式 |
+| `MithrilSQL_0.2.1_windows_x64_portable.zip` | 绿色免安装版，解压即运行单个 `mithrilsql.exe` | U 盘随身携带、临时环境、免安装 |
 
 ### 重要提示
 - **环境依赖**：仅依赖 Windows 10 / 11 系统内置的 **Microsoft Edge WebView2 Runtime**，无需安装 Java、Node.js 或 Rust。
 - **SmartScreen 提示**：由于开源早期版本暂未购买商业代码签名证书，首次运行时若 Windows Defender SmartScreen 弹出“Windows 已保护你的电脑”，请点击 **“更多信息” → “仍要运行”**。
-- **数据存储位置**：连接元数据、Schema 缓存与执行历史保存在本地 SQLite（应用数据目录 `mithrilsql.db`），数据库密码与 SSH 口令加密保存于 **Windows 凭据管理器**。
+- **数据存储位置**：连接元数据、脚本绑定与执行历史保存在 `AppData\Roaming\io.mithrilsql.desktop\mithrilsql.db`（自动保留最新 2,000 条历史）；可重建的自动补全 Schema 缓存物理隔离存放于 `AppData\Local\io.mithrilsql.desktop\schema_cache.db`；数据库密码与 SSH 口令加密保存于 **Windows 凭据管理器**，绝不明文落盘。
 
 ## 高频快捷键
 

@@ -35,12 +35,29 @@ struct ClickHouseSummary {
     written_rows: Option<String>,
 }
 
+const HARD_MAX_ROWS: usize = 50_000;
+const HARD_MAX_BYTES: usize = 64 * 1024 * 1024;
+const MAX_LINE_BYTES: usize = 32 * 1024 * 1024;
+
 fn escape_ch_str(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('\'', "\\'")
+    s.replace('\0', "")
+        .replace('\\', "\\\\")
+        .replace('\'', "\\'")
+        .replace('\n', "\\n")
+        .replace('\r', "\\r")
 }
 
 fn escape_ident(name: &str) -> String {
-    format!("`{}`", name.replace('`', "``"))
+    let cleaned = name.replace('\0', "");
+    format!("`{}`", cleaned.replace('`', "``"))
+}
+
+fn is_valid_query_id(qid: &str) -> bool {
+    !qid.is_empty()
+        && qid.len() <= 128
+        && qid
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 fn unwrap_wrapper<'a>(raw: &'a str, wrapper: &str) -> Option<&'a str> {
@@ -621,12 +638,14 @@ impl DatabaseEngine for ClickHouseEngine {
         let mut names: Option<Vec<String>> = None;
         let mut columns: Option<Vec<ColumnMeta>> = None;
         let mut rows: Vec<Vec<Option<String>>> = Vec::new();
+        let mut approx_bytes: usize = 0;
         let mut truncated = false;
 
         let process_line = |line: &[u8],
                             names: &mut Option<Vec<String>>,
                             columns: &mut Option<Vec<ColumnMeta>>,
                             rows: &mut Vec<Vec<Option<String>>>,
+                            approx_bytes: &mut usize,
                             truncated: &mut bool|
          -> AppResult<bool> {
             let trimmed = match std::str::from_utf8(line) {
@@ -671,9 +690,23 @@ impl DatabaseEngine for ClickHouseEngine {
                     return Ok(true);
                 }
             }
+            if rows.len() >= HARD_MAX_ROWS || *approx_bytes >= HARD_MAX_BYTES {
+                *truncated = true;
+                return Ok(true);
+            }
             let raw_cells: Vec<&RawValue> = serde_json::from_str(trimmed)
                 .map_err(|e| AppError::internal(format!("ClickHouse row parse error: {e}")))?;
-            rows.push(raw_cells.into_iter().map(raw_value_to_option_string).collect());
+            let out_row: Vec<Option<String>> = raw_cells
+                .into_iter()
+                .map(|raw| {
+                    let cell = raw_value_to_option_string(raw);
+                    if let Some(ref s) = cell {
+                        *approx_bytes = approx_bytes.saturating_add(s.len());
+                    }
+                    cell
+                })
+                .collect();
+            rows.push(out_row);
             Ok(false)
         };
 
@@ -690,12 +723,28 @@ impl DatabaseEngine for ClickHouseEngine {
             let chunk = chunk_res.map_err(|e| {
                 AppError::new(ErrorCode::Internal, format!("ClickHouse stream error: {e}"))
             })?;
+            if line_buf.len().saturating_add(chunk.len()) > MAX_LINE_BYTES {
+                return Err(AppError::new(
+                    ErrorCode::Internal,
+                    format!(
+                        "ClickHouse response row exceeded safety limit ({} MiB)",
+                        MAX_LINE_BYTES / (1024 * 1024)
+                    ),
+                ));
+            }
             line_buf.extend_from_slice(&chunk);
 
             while let Some(pos) = line_buf.iter().position(|&b| b == b'\n') {
                 let line = line_buf[..pos].to_vec();
                 line_buf.drain(..=pos);
-                let stop = process_line(&line, &mut names, &mut columns, &mut rows, &mut truncated)?;
+                let stop = process_line(
+                    &line,
+                    &mut names,
+                    &mut columns,
+                    &mut rows,
+                    &mut approx_bytes,
+                    &mut truncated,
+                )?;
                 if stop {
                     let elapsed_ms = started.elapsed().as_millis() as u64;
                     let row_count = rows.len();
@@ -721,7 +770,14 @@ impl DatabaseEngine for ClickHouseEngine {
 
         // Flush remaining trailing line without newline
         if !line_buf.is_empty() {
-            let _ = process_line(&line_buf, &mut names, &mut columns, &mut rows, &mut truncated)?;
+            let _ = process_line(
+                &line_buf,
+                &mut names,
+                &mut columns,
+                &mut rows,
+                &mut approx_bytes,
+                &mut truncated,
+            )?;
         }
 
         let elapsed_ms = started.elapsed().as_millis() as u64;
@@ -766,6 +822,9 @@ impl DatabaseEngine for ClickHouseEngine {
     }
 
     async fn cancel_query(&self, query_id: &str) -> AppResult<()> {
+        if !is_valid_query_id(query_id) {
+            return Ok(());
+        }
         let escaped = escape_ch_str(query_id);
         let sql = format!("KILL QUERY WHERE query_id = '{escaped}' ASYNC");
         let _ = self

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { Check, Copy, Play, RefreshCw } from 'lucide-vue-next';
-import { highlightSqlHtml } from '@/utils/cellFormatter';
+import { tokenizeSqlDdl } from '@/utils/cellFormatter';
 import { copyToClipboard } from '@/utils/export';
 import { useConnectionsStore } from '@/stores/connections';
 import { useUiStore } from '@/stores/ui';
@@ -19,7 +19,7 @@ const conn = computed(() =>
 
 const copiedDdl = ref(false);
 
-const highlightedDdl = computed(() => (schema.value ? highlightSqlHtml(schema.value.ddl) : ''));
+const ddlTokens = computed(() => (schema.value ? tokenizeSqlDdl(schema.value.ddl) : []));
 
 const hasClickHouseMeta = computed(() =>
   Boolean(schema.value?.partitionBy || schema.value?.orderBy),
@@ -285,8 +285,7 @@ function keyBadgeStyle(role: string | null): Record<string, string> {
         </div>
         <pre
           class="p-4 font-mono-code text-[12.5px] leading-[1.65] overflow-x-auto select-text text-[var(--text-primary)]"
-          v-html="highlightedDdl"
-        ></pre>
+        ><span v-for="(tok, i) in ddlTokens" :key="i" :class="tok.cls">{{ tok.text }}</span></pre>
       </div>
     </div>
 

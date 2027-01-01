@@ -12,7 +12,7 @@ use std::time::Duration;
 use tauri::{Manager, RunEvent};
 
 use state::AppState;
-use storage::SqliteStore;
+use storage::{SchemaCacheStore, SqliteStore};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -23,10 +23,29 @@ pub fn run() {
                 .path()
                 .app_data_dir()
                 .map_err(|e| format!("Failed to resolve app data directory: {e}"))?;
+            let app_local_data_dir = app
+                .path()
+                .app_local_data_dir()
+                .map_err(|e| format!("Failed to resolve app local data directory: {e}"))?;
+
+            // Durable user metadata & history -> AppData\Roaming\io.mithrilsql.desktop\mithrilsql.db
             let db_path = app_data_dir.join("mithrilsql.db");
             let sqlite = SqliteStore::open(&db_path)
                 .map_err(|e| format!("Failed to initialize SQLite database: {e}"))?;
-            app.manage(AppState::new(sqlite));
+
+            // Rebuildable autocomplete schema cache -> AppData\Local\io.mithrilsql.desktop\schema_cache.db
+            let cache_path = app_local_data_dir.join("schema_cache.db");
+            let schema_cache = SchemaCacheStore::open(&cache_path)
+                .map_err(|e| format!("Failed to initialize local schema cache: {e}"))?;
+
+            // One-time migration: drain any legacy `schema_cache` rows out of Roaming DB
+            if let Ok(legacy) = sqlite.drain_legacy_schema_cache() {
+                for snap in legacy {
+                    let _ = schema_cache.upsert_schema_cache_snapshot(&snap);
+                }
+            }
+
+            app.manage(AppState::new(sqlite, schema_cache));
 
             // Lightweight background idle connection & SSH tunnel reaper (15 min TTL)
             let handle = app.handle().clone();

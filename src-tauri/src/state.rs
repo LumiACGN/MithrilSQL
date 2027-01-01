@@ -9,7 +9,7 @@ use tokio_util::sync::CancellationToken;
 use crate::engines::{ClickHouseEngine, DatabaseEngine, MysqlEngine};
 use crate::error::{AppError, AppResult, ErrorCode};
 use crate::models::{ConnectionConfig, EngineType};
-use crate::storage::{keyring, SqliteStore};
+use crate::storage::{keyring, SchemaCacheStore, SqliteStore};
 use crate::tunnel::{RusshTunnelProvider, TunnelProvider};
 
 pub struct ActiveQueryEntry {
@@ -26,19 +26,21 @@ struct CachedEngine {
 /// Shared application state injected into Tauri commands.
 pub struct AppState {
     pub sqlite: Arc<SqliteStore>,
+    pub schema_cache: Arc<SchemaCacheStore>,
     pub tunnel_provider: Arc<RusshTunnelProvider>,
     engines: RwLock<HashMap<String, CachedEngine>>,
-    pub active_queries: RwLock<HashMap<String, ActiveQueryEntry>>,
+    pub active_queries: Arc<RwLock<HashMap<String, ActiveQueryEntry>>>,
     pub sys: Mutex<System>,
 }
 
 impl AppState {
-    pub fn new(sqlite: SqliteStore) -> Self {
+    pub fn new(sqlite: SqliteStore, schema_cache: SchemaCacheStore) -> Self {
         Self {
             sqlite: Arc::new(sqlite),
+            schema_cache: Arc::new(schema_cache),
             tunnel_provider: Arc::new(RusshTunnelProvider::new()),
             engines: RwLock::new(HashMap::new()),
-            active_queries: RwLock::new(HashMap::new()),
+            active_queries: Arc::new(RwLock::new(HashMap::new())),
             sys: Mutex::new(System::new()),
         }
     }

@@ -7,9 +7,11 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::error::{AppError, AppResult, ErrorCode};
 use crate::models::{
-    CachedDatabaseSnapshot, ConnectionConfig, EngineType, EnvTag, QueryHistoryEntry,
-    SchemaCacheSnapshot, ScriptBinding, ScriptRoot, SshTunnelConfig,
+    ConnectionConfig, EngineType, EnvTag, QueryHistoryEntry, SchemaCacheSnapshot, ScriptBinding,
+    ScriptRoot, SshTunnelConfig,
 };
+
+const MAX_HISTORY_ENTRIES: i64 = 2000;
 
 pub struct SqliteStore {
     conn: Mutex<Connection>,
@@ -125,13 +127,6 @@ impl SqliteStore {
 
             CREATE INDEX IF NOT EXISTS idx_history_conn_time
                 ON query_history (connection_id, executed_at DESC);
-
-            -- Phase 3 ready tables
-            CREATE TABLE IF NOT EXISTS schema_cache (
-                connection_id TEXT PRIMARY KEY,
-                snapshot_json TEXT NOT NULL,
-                updated_at INTEGER NOT NULL
-            );
 
             CREATE TABLE IF NOT EXISTS script_roots (
                 id TEXT PRIMARY KEY,
@@ -280,7 +275,6 @@ impl SqliteStore {
             .map_err(|_| AppError::internal("SQLite mutex poisoned"))?;
         conn.execute("DELETE FROM connections WHERE id = ?1", params![id])
             .map_err(|e| map_sqlite_err("delete_connection", e))?;
-        let _ = conn.execute("DELETE FROM schema_cache WHERE connection_id = ?1", params![id]);
         Ok(())
     }
 
@@ -317,6 +311,14 @@ impl SqliteStore {
             ],
         )
         .map_err(|e| map_sqlite_err("insert_query_history", e))?;
+        // Keep history table bounded so long-term disk & memory usage stay minimal.
+        let _ = conn.execute(
+            "DELETE FROM query_history
+             WHERE id NOT IN (
+                 SELECT id FROM query_history ORDER BY executed_at DESC LIMIT ?1
+             )",
+            params![MAX_HISTORY_ENTRIES],
+        );
         Ok(())
     }
 
@@ -401,79 +403,43 @@ impl SqliteStore {
     }
 
     // ---------------------------------------------------------------------
-    // Schema Cache (Phase 3)
+    // One-time Migration: Drain legacy `schema_cache` table out of Roaming DB
     // ---------------------------------------------------------------------
 
-    pub fn get_schema_cache_snapshot(
-        &self,
-        connection_id: &str,
-    ) -> AppResult<Option<SchemaCacheSnapshot>> {
+    pub fn drain_legacy_schema_cache(&self) -> AppResult<Vec<SchemaCacheSnapshot>> {
         let conn = self
             .conn
             .lock()
             .map_err(|_| AppError::internal("SQLite mutex poisoned"))?;
-        let raw: Option<String> = conn
+        let exists: bool = conn
             .query_row(
-                "SELECT snapshot_json FROM schema_cache WHERE connection_id = ?1",
-                params![connection_id],
-                |r| r.get(0),
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_cache'",
+                [],
+                |_| Ok(true),
             )
             .optional()
-            .map_err(|e| map_sqlite_err("get_schema_cache_snapshot", e))?;
-        let Some(json) = raw else {
-            return Ok(None);
-        };
-        let snapshot = serde_json::from_str::<SchemaCacheSnapshot>(&json)
-            .map_err(|e| AppError::internal(format!("Corrupt schema cache JSON: {e}")))?;
-        Ok(Some(snapshot))
-    }
-
-    pub fn upsert_schema_cache_snapshot(&self, snapshot: &SchemaCacheSnapshot) -> AppResult<()> {
-        let json = serde_json::to_string(snapshot)
-            .map_err(|e| AppError::internal(format!("Failed to serialize schema cache: {e}")))?;
-        let conn = self
-            .conn
-            .lock()
-            .map_err(|_| AppError::internal("SQLite mutex poisoned"))?;
-        conn.execute(
-            "INSERT INTO schema_cache (connection_id, snapshot_json, updated_at)
-             VALUES (?1, ?2, ?3)
-             ON CONFLICT(connection_id) DO UPDATE SET
-                 snapshot_json = excluded.snapshot_json,
-                 updated_at = excluded.updated_at",
-            params![snapshot.connection_id, json, snapshot.updated_at],
-        )
-        .map_err(|e| map_sqlite_err("upsert_schema_cache_snapshot", e))?;
-        Ok(())
-    }
-
-    pub fn merge_database_schema_cache(
-        &self,
-        connection_id: &str,
-        db_snapshot: CachedDatabaseSnapshot,
-    ) -> AppResult<SchemaCacheSnapshot> {
-        let now = Utc::now().timestamp_millis();
-        let mut current = self
-            .get_schema_cache_snapshot(connection_id)?
-            .unwrap_or(SchemaCacheSnapshot {
-                connection_id: connection_id.to_string(),
-                updated_at: now,
-                databases: Vec::new(),
-            });
-
-        if let Some(existing) = current
-            .databases
-            .iter_mut()
-            .find(|d| d.name == db_snapshot.name)
-        {
-            *existing = db_snapshot;
-        } else {
-            current.databases.push(db_snapshot);
-            current.databases.sort_by(|a, b| a.name.cmp(&b.name));
+            .map_err(|e| map_sqlite_err("check legacy schema_cache", e))?
+            .unwrap_or(false);
+        if !exists {
+            return Ok(Vec::new());
         }
-        current.updated_at = now;
-        self.upsert_schema_cache_snapshot(&current)?;
-        Ok(current)
+
+        let mut snapshots = Vec::new();
+        {
+            let mut stmt = conn
+                .prepare("SELECT snapshot_json FROM schema_cache")
+                .map_err(|e| map_sqlite_err("drain_legacy_schema_cache prepare", e))?;
+            let rows = stmt
+                .query_map([], |r| r.get::<_, String>(0))
+                .map_err(|e| map_sqlite_err("drain_legacy_schema_cache query", e))?;
+            for raw in rows.flatten() {
+                if let Ok(snap) = serde_json::from_str::<SchemaCacheSnapshot>(&raw) {
+                    snapshots.push(snap);
+                }
+            }
+        }
+        let _ = conn.execute_batch("DROP TABLE IF EXISTS schema_cache;");
+        Ok(snapshots)
     }
 
     // ---------------------------------------------------------------------
@@ -712,49 +678,9 @@ mod tests {
     }
 
     #[test]
-    fn schema_cache_save_merge_and_reload() {
-        use crate::models::{CachedColumnSnapshot, CachedTableSnapshot};
-
+    fn drain_legacy_schema_cache_is_noop_on_fresh_db() {
         let store = SqliteStore::open_in_memory().unwrap();
-        assert!(store.get_schema_cache_snapshot("c1").unwrap().is_none());
-
-        let snap = SchemaCacheSnapshot {
-            connection_id: "c1".to_string(),
-            updated_at: 100,
-            databases: vec![CachedDatabaseSnapshot {
-                name: "alpha".to_string(),
-                tables: vec![CachedTableSnapshot {
-                    name: "users".to_string(),
-                    comment: Some("Users table".to_string()),
-                    columns: vec![CachedColumnSnapshot {
-                        name: "id".to_string(),
-                        raw_type: "bigint".to_string(),
-                        comment: None,
-                    }],
-                }],
-            }],
-        };
-        store.upsert_schema_cache_snapshot(&snap).unwrap();
-
-        let merged = store
-            .merge_database_schema_cache(
-                "c1",
-                CachedDatabaseSnapshot {
-                    name: "beta".to_string(),
-                    tables: vec![CachedTableSnapshot {
-                        name: "orders".to_string(),
-                        comment: None,
-                        columns: vec![],
-                    }],
-                },
-            )
-            .unwrap();
-        assert_eq!(merged.databases.len(), 2);
-        assert_eq!(merged.databases[0].name, "alpha");
-        assert_eq!(merged.databases[1].name, "beta");
-
-        let reloaded = store.get_schema_cache_snapshot("c1").unwrap().unwrap();
-        assert_eq!(reloaded.databases.len(), 2);
+        assert!(store.drain_legacy_schema_cache().unwrap().is_empty());
     }
 
     #[test]

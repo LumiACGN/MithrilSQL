@@ -20,6 +20,7 @@ import {
 } from '@/api/tauri';
 import { clearSchemaIndex, updateSchemaIndex } from '@/composables/useSchemaIndex';
 import { useUiStore } from './ui';
+import { useWorkspaceStore } from './workspace';
 
 function formatErr(err: unknown): string {
   if (typeof err === 'object' && err !== null) {
@@ -222,6 +223,7 @@ export const useConnectionsStore = defineStore('connections', () => {
     }
     snapshotsLoaded.delete(connectionId);
     clearSchemaIndex(connectionId);
+    useWorkspaceStore().clearConnectionSchemaCache(connectionId);
   }
 
   return {

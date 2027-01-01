@@ -6,6 +6,7 @@ use crate::error::{AppError, AppResult, ErrorCode};
 use crate::models::{ScriptBinding, ScriptNode, ScriptNodeKind, ScriptRoot};
 
 const MAX_SCAN_DEPTH: usize = 12;
+const MAX_SCRIPT_FILE_BYTES: u64 = 10 * 1024 * 1024;
 const SKIP_DIRS: &[&str] = &[".git", "node_modules", "target", ".idea", ".vscode"];
 
 /// Normalizes a filesystem path to a consistent forward-slash string for
@@ -146,8 +147,52 @@ fn scan_dir(
     nodes
 }
 
+/// Ensures a canonicalized path is a regular `.sql` file (prevents reading/writing
+/// `.env`, `.git/config`, keys, or other non-SQL files inside a mounted folder).
+pub fn ensure_sql_file(path: &Path) -> AppResult<()> {
+    if !path.is_file() {
+        return Err(AppError::new(
+            ErrorCode::FsError,
+            "Access denied: target path is not a regular file",
+        ));
+    }
+    let is_sql = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| ext.eq_ignore_ascii_case("sql"))
+        .unwrap_or(false);
+    if !is_sql {
+        return Err(AppError::new(
+            ErrorCode::FsError,
+            "Access denied: only .sql files are allowed in the script workspace",
+        ));
+    }
+    Ok(())
+}
+
+fn is_protected_dir(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .map(|name| SKIP_DIRS.iter().any(|skip| skip.eq_ignore_ascii_case(name)))
+        .unwrap_or(false)
+}
+
 pub fn read_file(path: &str, roots: &[ScriptRoot]) -> AppResult<String> {
     let valid = ensure_within_roots(Path::new(path), roots)?;
+    ensure_sql_file(&valid)?;
+    let meta = fs::metadata(&valid).map_err(|e| {
+        AppError::new(ErrorCode::FsError, "Failed to inspect SQL script file")
+            .with_detail(e.to_string())
+    })?;
+    if meta.len() > MAX_SCRIPT_FILE_BYTES {
+        return Err(AppError::new(
+            ErrorCode::FsError,
+            format!(
+                "SQL script exceeds maximum allowed size ({} MiB)",
+                MAX_SCRIPT_FILE_BYTES / (1024 * 1024)
+            ),
+        ));
+    }
     fs::read_to_string(&valid).map_err(|e| {
         AppError::new(ErrorCode::FsError, "Failed to read SQL script file")
             .with_detail(e.to_string())
@@ -155,7 +200,17 @@ pub fn read_file(path: &str, roots: &[ScriptRoot]) -> AppResult<String> {
 }
 
 pub fn write_file(path: &str, content: &str, roots: &[ScriptRoot]) -> AppResult<()> {
+    if content.len() as u64 > MAX_SCRIPT_FILE_BYTES {
+        return Err(AppError::new(
+            ErrorCode::FsError,
+            format!(
+                "SQL script content exceeds maximum allowed size ({} MiB)",
+                MAX_SCRIPT_FILE_BYTES / (1024 * 1024)
+            ),
+        ));
+    }
     let valid = ensure_within_roots(Path::new(path), roots)?;
+    ensure_sql_file(&valid)?;
     fs::write(&valid, content).map_err(|e| {
         AppError::new(ErrorCode::FsError, "Failed to write SQL script file")
             .with_detail(e.to_string())
@@ -217,6 +272,16 @@ pub fn create_entry(
 pub fn rename_entry(old_path: &str, new_name: &str, roots: &[ScriptRoot]) -> AppResult<String> {
     let valid_old = ensure_within_roots(Path::new(old_path), roots)?;
     let is_dir = valid_old.is_dir();
+    if is_dir {
+        if is_protected_dir(&valid_old) {
+            return Err(AppError::new(
+                ErrorCode::FsError,
+                "Access denied: cannot rename a protected directory",
+            ));
+        }
+    } else {
+        ensure_sql_file(&valid_old)?;
+    }
     let mut clean_name = validate_entry_name(new_name)?;
     if !is_dir && !clean_name.to_lowercase().ends_with(".sql") {
         clean_name.push_str(".sql");
@@ -247,6 +312,16 @@ pub fn delete_entry(path: &str, roots: &[ScriptRoot]) -> AppResult<()> {
             ErrorCode::FsError,
             "Cannot delete a mounted root directory; unmount it instead",
         ));
+    }
+    if valid.is_dir() {
+        if is_protected_dir(&valid) {
+            return Err(AppError::new(
+                ErrorCode::FsError,
+                "Access denied: cannot delete a protected directory",
+            ));
+        }
+    } else {
+        ensure_sql_file(&valid)?;
     }
 
     let res = if valid.is_dir() {
@@ -316,6 +391,23 @@ mod tests {
 
         delete_entry(&renamed, &roots).unwrap();
         assert!(!Path::new(&renamed).exists());
+
+        // Reject reading, writing, renaming, or deleting non-.sql files inside root
+        let env_path = dir.join(".env");
+        fs::write(&env_path, "SECRET=do_not_expose").unwrap();
+        let env_str = normalize_path_str(&env_path);
+        assert!(read_file(&env_str, &roots).is_err());
+        assert!(write_file(&env_str, "overwrite", &roots).is_err());
+        assert!(rename_entry(&env_str, "evil.sql", &roots).is_err());
+        assert!(delete_entry(&env_str, &roots).is_err());
+        assert!(env_path.exists());
+
+        // Reject modifying protected .git directory
+        let git_dir = dir.join(".git");
+        fs::create_dir_all(&git_dir).unwrap();
+        let git_str = normalize_path_str(&git_dir);
+        assert!(rename_entry(&git_str, "git_bak", &roots).is_err());
+        assert!(delete_entry(&git_str, &roots).is_err());
 
         let _ = fs::remove_dir_all(&dir);
     }
