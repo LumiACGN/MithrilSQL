@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { SchemaCacheSnapshot } from '@/types/ipc';
 import { apiGetProcessMemoryMb, isTauriRuntime } from '@/api/tauri';
@@ -9,6 +9,7 @@ import { useSplitter } from '@/composables/useSplitter';
 import { useTheme } from '@/composables/useTheme';
 import { useConnectionsStore } from '@/stores/connections';
 import { useScriptsStore } from '@/stores/scripts';
+import { useTransmuterStore } from '@/stores/transmuter';
 import { useUiStore } from '@/stores/ui';
 import { useUpdaterStore } from '@/stores/updater';
 import { useWorkspaceStore } from '@/stores/workspace';
@@ -32,6 +33,7 @@ import ToastContainer from '@/components/overlays/ToastContainer.vue';
 const ui = useUiStore();
 const connStore = useConnectionsStore();
 const scriptsStore = useScriptsStore();
+const transmuter = useTransmuterStore();
 const updater = useUpdaterStore();
 const workspace = useWorkspaceStore();
 
@@ -45,6 +47,29 @@ const activeQueryTab = computed(() => workspace.activeQueryTab);
 const activeConn = computed(() =>
   activeQueryTab.value ? connStore.getById(activeQueryTab.value.connectionId) : undefined,
 );
+
+const anyOverlayOpen = computed(
+  () =>
+    ui.commandPaletteOpen ||
+    ui.historyModalOpen ||
+    ui.connectionModalOpen ||
+    ui.confirmDialog.open ||
+    transmuter.open ||
+    updater.modalOpen,
+);
+
+watch(anyOverlayOpen, async (open, prev) => {
+  if (prev && !open) {
+    await nextTick();
+    if (
+      activeQueryTab.value &&
+      activeQueryTab.value.mode === 'sql' &&
+      !activeQueryTab.value.resultMaximized
+    ) {
+      sqlEditorRef.value?.focus();
+    }
+  }
+});
 
 const sidebarSplit = useSplitter({
   axis: 'x',

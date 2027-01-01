@@ -7,7 +7,7 @@ import { extractStatementAtCursor } from '@/utils/sqlStatement';
 
 /**
  * Single centralized global keyboard shortcut handler.
- * Priority for Esc: cancel active query -> confirm dialog -> palette -> transmuter -> history -> modal -> cell inspector.
+ * Priority for Esc: confirm dialog -> palette -> transmuter -> history -> connection modal -> update modal -> column jump -> cancel active query -> cell inspector.
  */
 export function useShortcuts() {
   const ui = useUiStore();
@@ -100,12 +100,6 @@ export function useShortcuts() {
     }
 
     if (e.key === 'Escape') {
-      const qTab = workspace.activeQueryTab;
-      if (qTab?.isRunning) {
-        e.preventDefault();
-        void workspace.cancelActiveQuery();
-        return;
-      }
       if (ui.confirmDialog.open) {
         e.preventDefault();
         ui.closeConfirm(false);
@@ -131,14 +125,22 @@ export function useShortcuts() {
         ui.closeConnectionModal();
         return;
       }
-      if (updater.modalOpen && updater.status !== 'downloading' && updater.status !== 'installing') {
+      if (updater.modalOpen) {
         e.preventDefault();
-        updater.closeModal();
+        if (updater.status !== 'downloading' && updater.status !== 'installing') {
+          updater.closeModal();
+        }
         return;
       }
       if (ui.columnJumpOpen) {
         e.preventDefault();
         ui.columnJumpOpen = false;
+        return;
+      }
+      const qTab = workspace.activeQueryTab;
+      if (qTab?.isRunning) {
+        e.preventDefault();
+        void workspace.cancelActiveQuery();
         return;
       }
       if (qTab?.inspectorOpen) {

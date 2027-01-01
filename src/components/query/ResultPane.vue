@@ -226,9 +226,21 @@ function handleOutside(e: MouseEvent) {
   }
 }
 
-onMounted(() => document.addEventListener('mousedown', handleOutside));
+function handleDocEscape(e: KeyboardEvent) {
+  if (e.key === 'Escape' && limitMenuOpen.value) {
+    e.preventDefault();
+    e.stopPropagation();
+    limitMenuOpen.value = false;
+  }
+}
+
+onMounted(() => {
+  document.addEventListener('mousedown', handleOutside);
+  document.addEventListener('keydown', handleDocEscape);
+});
 onBeforeUnmount(() => {
   document.removeEventListener('mousedown', handleOutside);
+  document.removeEventListener('keydown', handleDocEscape);
   ui.columnJumpOpen = false;
 });
 </script>
@@ -443,9 +455,10 @@ onBeforeUnmount(() => {
         <!-- Local Sort Disclaimer on Truncated Free-SQL Result -->
         <span
           v-if="tab.mode === 'sql' && tab.sortCol !== null && result?.stats.truncated"
-          class="hidden 2xl:inline text-[10.5px] text-[var(--text-muted)] ml-1 truncate"
+          class="hidden lg:inline text-[10.5px] text-[var(--text-muted)] ml-1 truncate shrink-0"
+          title="当前结果已截断，表头排序仅针对已加载的本地行，不会重跑查询"
         >
-          本地排序（仅当前已加载的 {{ result.rows.length }} 行）
+          仅当前 {{ result.rows.length }} 行本地排序
         </span>
       </div>
 
@@ -639,7 +652,7 @@ onBeforeUnmount(() => {
                   class="w-[82px] text-center px-1.5 py-[1.5px] rounded border text-[10px] shrink-0"
                   style="background-color: var(--bg-elevated); border-color: var(--border-subtle); color: var(--text-primary);"
                 >Esc</kbd>
-                <span class="font-sans text-[var(--text-muted)]">运行中立即中止流并发送 KILL QUERY</span>
+                <span class="font-sans text-[var(--text-muted)]">运行中立即中止流（KILL QUERY / 中断句柄）</span>
               </div>
             </div>
           </div>

@@ -61,6 +61,7 @@ watch(
 function handleKeydown(e: KeyboardEvent) {
   if (props.open && e.key === 'Escape') {
     e.preventDefault();
+    e.stopPropagation();
     emit('close');
   }
 }
@@ -84,14 +85,14 @@ onBeforeUnmount(() => document.removeEventListener('keydown', handleKeydown));
     <div
       v-if="open"
       class="fixed inset-0 z-50 flex items-center justify-center p-4"
-      style="background-color: rgba(3, 7, 18, 0.62);"
+      style="background-color: var(--backdrop);"
       @mousedown.self="emit('close')"
     >
       <div
         class="relative w-full max-w-[490px] rounded-xl border overflow-hidden select-none"
         style="background-color: var(--bg-surface); border-color: var(--border-strong); box-shadow: var(--shadow-popover);"
       >
-        <div class="h-[2px] w-full" style="background: var(--tab-active-bar);"></div>
+        <div class="h-[2px] w-full" style="background: var(--prism-gradient);"></div>
 
         <!-- Header -->
         <div

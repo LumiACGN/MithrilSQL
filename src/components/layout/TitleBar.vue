@@ -108,8 +108,17 @@ function handleOutside(e: MouseEvent) {
   }
 }
 
+function handleDocEscape(e: KeyboardEvent) {
+  if (e.key === 'Escape' && themeMenuOpen.value) {
+    e.preventDefault();
+    e.stopPropagation();
+    themeMenuOpen.value = false;
+  }
+}
+
 onMounted(async () => {
   document.addEventListener('mousedown', handleOutside);
+  document.addEventListener('keydown', handleDocEscape);
   if (isTauriRuntime()) {
     await withWindow(async (w) => {
       isMaximized.value = await w.isMaximized();
@@ -119,6 +128,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   document.removeEventListener('mousedown', handleOutside);
+  document.removeEventListener('keydown', handleDocEscape);
 });
 </script>
 

@@ -185,13 +185,23 @@ async function ctxCopyDdl() {
   }
 }
 
+function handleDocEscape(e: KeyboardEvent) {
+  if (e.key === 'Escape' && ctxMenu.value.open) {
+    e.preventDefault();
+    e.stopPropagation();
+    closeContextMenu();
+  }
+}
+
 onMounted(() => {
   window.addEventListener('mousedown', closeContextMenu);
   window.addEventListener('scroll', closeContextMenu, true);
+  document.addEventListener('keydown', handleDocEscape);
 });
 onBeforeUnmount(() => {
   window.removeEventListener('mousedown', closeContextMenu);
   window.removeEventListener('scroll', closeContextMenu, true);
+  document.removeEventListener('keydown', handleDocEscape);
 });
 </script>
 

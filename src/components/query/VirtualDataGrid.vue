@@ -176,7 +176,7 @@ const frozenBoundaryStyle = computed(() => ({
     ui.decorEnabled && ui.theme !== 'dark'
       ? '1px solid var(--accent)'
       : '1px solid var(--border-strong)',
-  boxShadow: '4px 0 10px -2px rgba(0, 0, 0, 0.24)',
+  boxShadow: 'var(--grid-frozen-shadow)',
 }));
 
 function getCellValue(displayRowIdx: number, colIdx: number): string | null {
@@ -248,7 +248,7 @@ function cellBorderShadow(
 ): string {
   const shadows: string[] = [];
   if (isLastFrozen) {
-    shadows.push('4px 0 10px -2px rgba(0, 0, 0, 0.24)');
+    shadows.push('var(--grid-frozen-shadow)');
   }
   const norm = normalizedSelection.value;
   const isActive =
@@ -282,8 +282,8 @@ function headerStyleExtra(colIdx: number, isLastFrozen: boolean): Record<string,
         ? '1px solid var(--accent)'
         : '1px solid var(--border-strong)';
     style.boxShadow = style.boxShadow
-      ? `${style.boxShadow}, 4px 0 10px -2px rgba(0, 0, 0, 0.24)`
-      : '4px 0 10px -2px rgba(0, 0, 0, 0.24)';
+      ? `${style.boxShadow}, var(--grid-frozen-shadow)`
+      : 'var(--grid-frozen-shadow)';
   }
   return style;
 }
@@ -532,12 +532,22 @@ function jumpToColumn(colIdx: number) {
 
 defineExpose({ jumpToColumn });
 
+function handleDocEscape(e: KeyboardEvent) {
+  if (e.key === 'Escape' && (ctxMenu.value.open || headerCtxMenu.value.open)) {
+    e.preventDefault();
+    e.stopPropagation();
+    closeContextMenus();
+  }
+}
+
 onMounted(() => {
   document.addEventListener('click', closeContextMenus);
+  document.addEventListener('keydown', handleDocEscape);
   window.addEventListener('pointerup', stopDrag);
 });
 onBeforeUnmount(() => {
   document.removeEventListener('click', closeContextMenus);
+  document.removeEventListener('keydown', handleDocEscape);
   window.removeEventListener('pointerup', stopDrag);
   if (highlightTimer !== undefined) {
     window.clearTimeout(highlightTimer);

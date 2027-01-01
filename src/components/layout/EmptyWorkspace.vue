@@ -43,10 +43,10 @@ SELECT
   table_schema AS db_name,
   table_name,
   table_rows AS est_rows,
-  ROUND((data_length + index_length) / 1024 / 1024, 2) AS size_mb
+  ROUND((data_length + index_length) / 1048576, 2) AS mb
 FROM information_schema.tables
 WHERE table_schema NOT IN ('mysql', 'sys')
-ORDER BY size_mb DESC
+ORDER BY mb DESC
 LIMIT 50;`,
     lines: [
       [{ text: '-- 表体积与行数 Top 50 排查', cls: 'sql-comment' }],
@@ -57,17 +57,16 @@ LIMIT 50;`,
       [
         { text: '  ' },
         { text: 'ROUND', cls: 'sql-fn' },
-        { text: '((data_length ' },
+        { text: '((data_length' },
         { text: '+', cls: 'sql-op' },
-        { text: ' index_length) ' },
+        { text: 'index_length)' },
         { text: '/', cls: 'sql-op' },
-        { text: ' ' },
         { text: '1048576', cls: 'sql-num' },
-        { text: ', ' },
+        { text: ',' },
         { text: '2', cls: 'sql-num' },
         { text: ') ' },
         { text: 'AS', cls: 'sql-kw' },
-        { text: ' size_mb' },
+        { text: ' mb' },
       ],
       [{ text: 'FROM', cls: 'sql-kw' }, { text: ' information_schema.tables' }],
       [
@@ -80,7 +79,7 @@ LIMIT 50;`,
         { text: "'sys'", cls: 'sql-str' },
         { text: ')' },
       ],
-      [{ text: 'ORDER BY', cls: 'sql-kw' }, { text: ' size_mb ' }, { text: 'DESC', cls: 'sql-kw' }],
+      [{ text: 'ORDER BY', cls: 'sql-kw' }, { text: ' mb ' }, { text: 'DESC', cls: 'sql-kw' }],
       [{ text: 'LIMIT', cls: 'sql-kw' }, { text: ' ' }, { text: '50', cls: 'sql-num' }, { text: ';', cls: 'sql-op' }],
     ],
   },
@@ -826,7 +825,7 @@ async function openLocalScriptsWorkspace() {
               <div class="mt-0.5 text-[15px] font-semibold text-[var(--text-primary)] tabular-nums leading-tight">
                 {{ connStore.connections.length }}
               </div>
-              <div class="text-[9.5px] text-[var(--text-muted)] mt-0.5">MY / CH</div>
+              <div class="text-[9.5px] text-[var(--text-muted)] mt-0.5">MY / CH / DK</div>
             </div>
 
             <div

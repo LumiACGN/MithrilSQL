@@ -343,9 +343,10 @@ function handleClose() {
 
 function handleKeydown(e: KeyboardEvent) {
   if (!props.open) return;
-  if (e.key === 'Escape' && !isExporting.value) {
+  if (e.key === 'Escape') {
     e.preventDefault();
-    emit('close');
+    e.stopPropagation();
+    if (!isExporting.value) emit('close');
   }
 }
 
@@ -361,7 +362,7 @@ onBeforeUnmount(() => {
     <div
       v-if="open"
       class="fixed inset-0 z-50 flex items-center justify-center p-4"
-      style="background-color: rgba(3, 7, 18, 0.62);"
+      style="background-color: var(--backdrop);"
       @mousedown.self="handleClose"
     >
       <div
@@ -371,7 +372,7 @@ onBeforeUnmount(() => {
         <!-- Top gradient hairline -->
         <div
           class="h-[2px] w-full"
-          style="background: var(--tab-active-bar);"
+          style="background: var(--prism-gradient);"
         ></div>
 
         <!-- Subtle L-shaped HUD corner brackets in decorated mode -->

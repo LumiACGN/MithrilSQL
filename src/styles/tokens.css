@@ -81,6 +81,7 @@
   --grid-cell-ring: #7dd3fc;
   --grid-null-bg: rgba(148, 163, 184, 0.12);
   --grid-null-fg: #6b7c96;
+  --grid-frozen-shadow: 4px 0 10px -2px rgba(0, 0, 0, 0.24);
 
   /* Theme-calibrated Type & Key Badges */
   --badge-json-fg: #c4b5fd;
@@ -204,6 +205,7 @@
   --grid-cell-ring: #60a5fa;
   --grid-null-bg: rgba(156, 163, 175, 0.12);
   --grid-null-fg: #6b7280;
+  --grid-frozen-shadow: 4px 0 10px -2px rgba(0, 0, 0, 0.24);
 
   --badge-json-fg: #c4b5fd;
   --badge-json-bg: rgba(196, 181, 253, 0.12);
@@ -309,7 +311,7 @@
 
   --editor-bg: #ffffff;
   --editor-gutter: #f2f6fb;
-  --editor-active-line: rgba(56, 189, 248, 0.075);
+  --editor-active-line: rgba(2, 132, 199, 0.09);
   --editor-selection: rgba(56, 189, 248, 0.24);
   --editor-stmt-bar: #0284c7;
 
@@ -322,6 +324,7 @@
   --grid-cell-ring: #0284c7;
   --grid-null-bg: rgba(100, 116, 139, 0.11);
   --grid-null-fg: #64748b;
+  --grid-frozen-shadow: 4px 0 10px -2px rgba(15, 23, 42, 0.09);
 
   --badge-json-fg: #7c3aed;
   --badge-json-bg: rgba(124, 58, 237, 0.1);

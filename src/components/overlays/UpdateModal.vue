@@ -60,7 +60,7 @@ function formatDate(raw: string | null): string {
     <div
       v-if="updater.modalOpen"
       class="fixed inset-0 z-50 flex items-center justify-center p-4"
-      style="background-color: rgba(3, 7, 18, 0.62);"
+      style="background-color: var(--backdrop);"
       @mousedown.self="updater.closeModal()"
     >
       <div
@@ -68,7 +68,7 @@ function formatDate(raw: string | null): string {
         style="background-color: var(--bg-surface); border-color: var(--border-strong); box-shadow: var(--shadow-popover);"
       >
         <!-- Top gradient bar -->
-        <div class="h-[2px] w-full" style="background: var(--tab-active-bar);"></div>
+        <div class="h-[2px] w-full" style="background: var(--prism-gradient);"></div>
 
         <!-- Subtle L-shaped HUD corner brackets (rich mithril mode only) -->
         <template v-if="ui.decorEnabled && ui.theme === 'mithril'">
@@ -130,7 +130,13 @@ function formatDate(raw: string | null): string {
               当前已是最新版本 v{{ updater.currentVersion }}
             </div>
             <div class="text-[11px] text-[var(--text-muted)]">
-              运行形态：{{ isPortable ? '绿色免安装版 (Portable)' : 'NSIS 安装版 (Installer)' }}
+              运行形态：{{
+                isPortable
+                  ? updater.portableSelfUpdateSupported
+                    ? '绿色免安装版 (Portable · 支持原地自动更新)'
+                    : '绿色免安装版 (Portable)'
+                  : 'NSIS 安装版 (Installer)'
+              }}
             </div>
           </div>
 
