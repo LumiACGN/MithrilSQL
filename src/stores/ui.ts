@@ -71,6 +71,7 @@ export const useUiStore = defineStore('ui', () => {
   const inspectorWidth = ref(340);
 
   const commandPaletteOpen = ref(false);
+  const columnJumpOpen = ref(false);
   const historyModalOpen = ref(false);
   const connectionModalOpen = ref(false);
   const newConnectionEngine = ref<EngineType>('mysql');
@@ -205,6 +206,7 @@ export const useUiStore = defineStore('ui', () => {
     editorHeightPx,
     inspectorWidth,
     commandPaletteOpen,
+    columnJumpOpen,
     historyModalOpen,
     connectionModalOpen,
     newConnectionEngine,

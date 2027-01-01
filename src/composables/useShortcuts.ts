@@ -35,6 +35,15 @@ export function useShortcuts() {
       return;
     }
 
+    if (mod && e.shiftKey && key === 'f') {
+      const qTab = workspace.activeQueryTab;
+      if (qTab && workspace.activeResult?.kind === 'rows') {
+        e.preventDefault();
+        ui.columnJumpOpen = !ui.columnJumpOpen;
+      }
+      return;
+    }
+
     if (mod && e.shiftKey && key === 't') {
       e.preventDefault();
       transmuter.toggleTransmuter();
@@ -106,6 +115,11 @@ export function useShortcuts() {
       if (ui.connectionModalOpen) {
         e.preventDefault();
         ui.closeConnectionModal();
+        return;
+      }
+      if (ui.columnJumpOpen) {
+        e.preventDefault();
+        ui.columnJumpOpen = false;
         return;
       }
       if (qTab?.inspectorOpen) {

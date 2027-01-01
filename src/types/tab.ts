@@ -2,6 +2,7 @@ import type { SortDirection } from './ipc';
 import type { LimitOption, PageSizeOption, QueryMessage, SelectedCellRef } from './query';
 
 export type ResultSubTab = 'grid' | 'messages' | 'quickSchema';
+export type ResultViewMode = 'grid' | 'record';
 export type SchemaSubTab = 'columns' | 'indexes' | 'ddl';
 
 export interface ExecutedSnapshot {
@@ -44,6 +45,9 @@ export interface QueryTab {
   runningElapsedMs: number;
   execTimeMs: number | null;
   activeSubTab: ResultSubTab;
+  resultViewMode: ResultViewMode;
+  recordRowIdx: number;
+  frozenCols: number[];
   gridFilter: string;
   sortCol: number | null;
   sortDir: 'asc' | 'desc';

@@ -1,16 +1,20 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
   AlertTriangle,
   CheckCircle2,
   ChevronDown,
   Code2,
+  Columns3,
   Download,
   Filter,
   Loader2,
   Maximize2,
   Minimize2,
+  Pin,
   RefreshCw,
+  Rows3,
+  Table2,
   X,
 } from 'lucide-vue-next';
 import type { CellSelectionRange, LimitOption, PageSizeOption, SelectedCellRef } from '@/types/query';
@@ -27,6 +31,8 @@ import { useWorkspaceStore } from '@/stores/workspace';
 import VirtualDataGrid from './VirtualDataGrid.vue';
 import CellInspector from './CellInspector.vue';
 import ResultPaginationBar from './ResultPaginationBar.vue';
+import ColumnJumpPopover from './ColumnJumpPopover.vue';
+import RecordVerticalView from './RecordVerticalView.vue';
 
 const ui = useUiStore();
 const workspace = useWorkspaceStore();
@@ -35,15 +41,25 @@ const tab = computed(() => workspace.activeQueryTab);
 const result = computed(() => workspace.activeResult);
 const quickSchema = computed(() => workspace.activeQuickSchema);
 
+const virtualGridRef = ref<InstanceType<typeof VirtualDataGrid> | null>(null);
 const exportOpen = ref(false);
 const exportMenuRef = ref<HTMLElement | null>(null);
 const limitMenuOpen = ref(false);
 const limitMenuRef = ref<HTMLElement | null>(null);
 const selectionRange = ref<CellSelectionRange | null>(null);
 
-// Reset selection range whenever result slice or active tab changes
 watch([result, () => tab.value?.id], () => {
   selectionRange.value = null;
+});
+
+const commentMap = computed<ReadonlyMap<string, string>>(() => {
+  const map = new Map<string, string>();
+  const cols = quickSchema.value?.columns;
+  if (!cols) return map;
+  for (const c of cols) {
+    if (c.comment) map.set(c.name, c.comment);
+  }
+  return map;
 });
 
 /**
@@ -83,7 +99,7 @@ const effectiveSortDir = computed<'asc' | 'desc'>(() => {
 
 const selectionStats = computed(() => {
   const res = result.value;
-  if (!res || !selectionRange.value) return null;
+  if (!res || !selectionRange.value || tab.value?.resultViewMode === 'record') return null;
   return computeSelectionStats(res, displayRowIndices.value, selectionRange.value);
 });
 
@@ -91,6 +107,7 @@ const inspectedCellData = computed(() => {
   const qTab = tab.value;
   const res = result.value;
   if (!qTab || !res || !qTab.inspectorOpen || !qTab.selectedCell) return null;
+  if (qTab.resultViewMode === 'record') return null;
   const col = res.columns[qTab.selectedCell.colIdx];
   const realRowIdx = displayRowIndices.value[qTab.selectedCell.rowIdx];
   if (!col || realRowIdx === undefined) return null;
@@ -125,7 +142,6 @@ function onSort(colIdx: number) {
     return;
   }
 
-  // Free SQL: 0ms local memory 3-state sort
   if (qTab.sortCol === colIdx) {
     if (qTab.sortDir === 'asc') qTab.sortDir = 'desc';
     else {
@@ -142,7 +158,55 @@ function onSelectCell(cell: SelectedCellRef, openInspector: boolean) {
   const qTab = tab.value;
   if (!qTab) return;
   qTab.selectedCell = cell;
+  qTab.recordRowIdx = cell.rowIdx;
   if (openInspector) qTab.inspectorOpen = true;
+}
+
+function toggleFreezeCol(colIdx: number) {
+  const qTab = tab.value;
+  if (!qTab) return;
+  const pos = qTab.frozenCols.indexOf(colIdx);
+  if (pos >= 0) {
+    qTab.frozenCols.splice(pos, 1);
+  } else {
+    qTab.frozenCols.push(colIdx);
+  }
+}
+
+function clearFrozenCols() {
+  const qTab = tab.value;
+  if (!qTab) return;
+  qTab.frozenCols = [];
+}
+
+function openRecordView(displayRowIdx: number) {
+  const qTab = tab.value;
+  if (!qTab) return;
+  qTab.recordRowIdx = displayRowIdx;
+  qTab.inspectorOpen = false;
+  qTab.resultViewMode = 'record';
+  ui.columnJumpOpen = false;
+}
+
+function switchViewMode(mode: 'grid' | 'record') {
+  const qTab = tab.value;
+  if (!qTab) return;
+  if (mode === 'record') {
+    qTab.recordRowIdx = qTab.selectedCell?.rowIdx ?? qTab.recordRowIdx ?? 0;
+    qTab.inspectorOpen = false;
+    ui.columnJumpOpen = false;
+  }
+  qTab.resultViewMode = mode;
+}
+
+async function handleColumnJump(colIdx: number) {
+  const qTab = tab.value;
+  if (!qTab) return;
+  if (qTab.resultViewMode !== 'grid') {
+    qTab.resultViewMode = 'grid';
+    await nextTick();
+  }
+  virtualGridRef.value?.jumpToColumn(colIdx);
 }
 
 function rerunWithNewLimit(newLimit: LimitOption) {
@@ -187,7 +251,10 @@ function handleOutside(e: MouseEvent) {
 }
 
 onMounted(() => document.addEventListener('mousedown', handleOutside));
-onBeforeUnmount(() => document.removeEventListener('mousedown', handleOutside));
+onBeforeUnmount(() => {
+  document.removeEventListener('mousedown', handleOutside);
+  ui.columnJumpOpen = false;
+});
 </script>
 
 <template>
@@ -244,7 +311,7 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', handleOutside));
           <span>表结构快览</span>
         </button>
 
-        <!-- Snapshot Refresh Button (never touches unfinished editor drafts) -->
+        <!-- Snapshot Refresh Button -->
         <button
           type="button"
           :disabled="!tab.isRunning && !tab.lastExecutedSnapshot && tab.mode !== 'tableBrowse'"
@@ -267,10 +334,60 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', handleOutside));
           <RefreshCw v-else class="w-3 h-3" :stroke-width="2" />
         </button>
 
+        <!-- Grid / Vertical Record View Switcher -->
+        <div
+          v-if="tab.activeSubTab === 'grid' && result && result.kind === 'rows'"
+          class="hidden sm:flex items-center ml-1 p-[1.5px] rounded-md border shrink-0"
+          style="background-color: var(--bg-elevated); border-color: var(--border-subtle);"
+        >
+          <button
+            type="button"
+            title="表格视图"
+            class="h-[19px] px-1.5 rounded-[4px] flex items-center gap-1 text-[10.5px] transition-colors"
+            :style="
+              tab.resultViewMode === 'grid'
+                ? { backgroundColor: 'var(--bg-surface)', color: 'var(--accent)' }
+                : { color: 'var(--text-muted)' }
+            "
+            @click="switchViewMode('grid')"
+          >
+            <Table2 class="w-3 h-3" />
+            <span class="hidden lg:inline">表格</span>
+          </button>
+          <button
+            type="button"
+            title="单行竖向透视视图（双击行号也可切换）"
+            class="h-[19px] px-1.5 rounded-[4px] flex items-center gap-1 text-[10.5px] transition-colors"
+            :style="
+              tab.resultViewMode === 'record'
+                ? { backgroundColor: 'var(--bg-surface)', color: 'var(--accent)' }
+                : { color: 'var(--text-muted)' }
+            "
+            @click="switchViewMode('record')"
+          >
+            <Rows3 class="w-3 h-3" />
+            <span class="hidden lg:inline">透视</span>
+          </button>
+        </div>
+
+        <!-- Frozen Columns Pill -->
+        <button
+          v-if="tab.resultViewMode === 'grid' && tab.frozenCols.length > 0 && tab.activeSubTab === 'grid'"
+          type="button"
+          class="hidden md:inline-flex items-center gap-1 ml-1 h-[20px] px-2 rounded-full border text-[10px] font-mono-code shrink-0 hover:opacity-85"
+          style="background-color: var(--accent-soft); border-color: var(--border-strong); color: var(--accent);"
+          title="点击取消全部冻结列"
+          @click="clearFrozenCols"
+        >
+          <Pin class="w-2.5 h-2.5 fill-current" />
+          <span>已冻结 {{ tab.frozenCols.length }} 列</span>
+          <X class="w-2.5 h-2.5" />
+        </button>
+
         <!-- Table Browse Badge & Convert to Free SQL -->
         <template v-if="tab.mode === 'tableBrowse' && tab.browseState">
           <span
-            class="hidden md:inline-flex items-center ml-1 h-[20px] px-2 rounded-full text-[10px] font-mono-code shrink-0 border"
+            class="hidden xl:inline-flex items-center ml-1 h-[20px] px-2 rounded-full text-[10px] font-mono-code shrink-0 border"
             style="background-color: var(--accent-soft); border-color: var(--border-subtle); color: var(--accent);"
           >
             {{ tab.browseState.database }}.{{ tab.browseState.table }}
@@ -283,15 +400,15 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', handleOutside));
             @click="workspace.convertBrowseTabToSql(tab.id)"
           >
             <Code2 class="w-3 h-3" />
-            <span class="hidden sm:inline">转为 SQL</span>
+            <span class="hidden md:inline">转为 SQL</span>
           </button>
         </template>
 
-        <!-- Truncation Warning Pill with Limit Switcher Popover (Free SQL Mode) -->
+        <!-- Truncation Warning Pill -->
         <div
           v-else-if="result?.stats.truncated"
           ref="limitMenuRef"
-          class="relative ml-1.5 shrink-0"
+          class="relative ml-1 shrink-0"
         >
           <button
             type="button"
@@ -329,21 +446,51 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', handleOutside));
         <!-- Local Sort Disclaimer on Truncated Free-SQL Result -->
         <span
           v-if="tab.mode === 'sql' && tab.sortCol !== null && result?.stats.truncated"
-          class="hidden xl:inline text-[10.5px] text-[var(--text-muted)] ml-1.5 truncate"
+          class="hidden 2xl:inline text-[10.5px] text-[var(--text-muted)] ml-1 truncate"
         >
           本地排序（仅当前已加载的 {{ result.rows.length }} 行）
         </span>
       </div>
 
-      <!-- Inline Filter + Export + Maximize/Restore -->
+      <!-- Inline Filter + Column Quick Jump + Export + Maximize/Restore -->
       <div class="flex items-center gap-1.5 shrink-0">
+        <!-- Column Quick Jump -->
+        <div
+          v-if="tab.activeSubTab === 'grid' && result && result.kind === 'rows' && tab.resultViewMode === 'grid'"
+          class="relative"
+        >
+          <button
+            type="button"
+            title="定位列 (Ctrl+Shift+F)"
+            class="h-[23px] px-2 rounded-md border text-[11px] flex items-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)]"
+            :style="
+              ui.columnJumpOpen
+                ? { backgroundColor: 'var(--accent-soft)', borderColor: 'var(--accent)', color: 'var(--accent)' }
+                : { backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)' }
+            "
+            @click="ui.columnJumpOpen = !ui.columnJumpOpen"
+          >
+            <Columns3 class="w-3 h-3" />
+            <span class="hidden md:inline">定位列</span>
+          </button>
+
+          <ColumnJumpPopover
+            :open="ui.columnJumpOpen"
+            :columns="result.columns"
+            :frozen-cols="tab.frozenCols"
+            :comment-map="commentMap"
+            @jump="handleColumnJump"
+            @close="ui.columnJumpOpen = false"
+          />
+        </div>
+
         <div class="relative">
           <Filter class="w-3 h-3 absolute left-2 top-1/2 -translate-y-1/2 text-[var(--text-muted)] pointer-events-none" />
           <input
             v-model="tab.gridFilter"
             type="text"
             placeholder="过滤当前结果..."
-            class="h-[23px] w-[124px] md:w-[190px] pl-6 pr-5 rounded-md border text-[11.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
+            class="h-[23px] w-[112px] md:w-[164px] pl-6 pr-5 rounded-md border text-[11.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
             style="background-color: var(--bg-elevated); border-color: var(--border-subtle);"
           />
           <button
@@ -397,7 +544,7 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', handleOutside));
           </div>
         </div>
 
-        <!-- Maximize / Restore Result Area (hidden when already permanently hidden in tableBrowse) -->
+        <!-- Maximize / Restore Result Area -->
         <button
           v-if="tab.mode === 'sql'"
           type="button"
@@ -414,7 +561,6 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', handleOutside));
 
     <!-- Body Area -->
     <div class="flex-1 flex min-h-0 overflow-hidden">
-      <!-- Data Grid or Affected Rows Feedback -->
       <template v-if="tab.activeSubTab === 'grid'">
         <div
           v-if="result && result.kind === 'affected'"
@@ -438,16 +584,32 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', handleOutside));
           v-else-if="result"
           class="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden"
         >
+          <RecordVerticalView
+            v-if="tab.resultViewMode === 'record'"
+            :result="result"
+            :row-indices="displayRowIndices"
+            :row-idx="tab.recordRowIdx"
+            :comment-map="commentMap"
+            @update:row-idx="(idx) => { if (tab) tab.recordRowIdx = idx; }"
+            @back-to-grid="switchViewMode('grid')"
+          />
+
           <VirtualDataGrid
+            v-else
+            ref="virtualGridRef"
             :result="result"
             :row-indices="displayRowIndices"
             :sort-col="effectiveSortCol"
             :sort-dir="effectiveSortDir"
             :selected-cell="tab.selectedCell"
             :selection-range="selectionRange"
+            :frozen-cols="tab.frozenCols"
             @sort="onSort"
             @select-cell="onSelectCell"
             @update:selection-range="selectionRange = $event"
+            @toggle-freeze-col="toggleFreezeCol"
+            @clear-frozen-cols="clearFrozenCols"
+            @open-record-view="openRecordView"
           />
 
           <ResultPaginationBar

@@ -129,6 +129,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   function selectTab(id: string) {
     if (activeTabId.value === id) return;
     activeTabId.value = id;
+    useUiStore().columnJumpOpen = false;
     syncActiveShallowRefs();
     const tab = activeTab.value;
     if (tab?.kind === 'schema') {
@@ -234,6 +235,9 @@ ORDER BY total_gmv DESC;`;
         runningElapsedMs: 0,
         execTimeMs: mysqlResult.stats.elapsedMs,
         activeSubTab: 'grid',
+        resultViewMode: 'grid',
+        recordRowIdx: 0,
+        frozenCols: [],
         gridFilter: '',
         sortCol: null,
         sortDir: 'asc',
@@ -275,6 +279,9 @@ ORDER BY total_gmv DESC;`;
         runningElapsedMs: 0,
         execTimeMs: chResult.stats.elapsedMs,
         activeSubTab: 'grid',
+        resultViewMode: 'grid',
+        recordRowIdx: 0,
+        frozenCols: [],
         gridFilter: '',
         sortCol: null,
         sortDir: 'asc',
@@ -399,6 +406,9 @@ ORDER BY total_gmv DESC;`;
       runningElapsedMs: 0,
       execTimeMs: null,
       activeSubTab: 'grid',
+      resultViewMode: 'grid',
+      recordRowIdx: 0,
+      frozenCols: [],
       gridFilter: '',
       sortCol: null,
       sortDir: 'asc',
@@ -716,6 +726,11 @@ ORDER BY total_gmv DESC;`;
         sortDir: nextSortDir,
       });
       const frozen = freezeQueryResult(res.result);
+      const prevRes = resultStore.get(tabId);
+      const schemaChanged =
+        !prevRes ||
+        prevRes.columns.length !== frozen.columns.length ||
+        prevRes.columns.some((c, i) => c.name !== frozen.columns[i]?.name);
       resultStore.set(tabId, frozen);
       bs.page = res.page;
       bs.pageSize = (res.pageSize === 100 || res.pageSize === 500 ? res.pageSize : 200);
@@ -727,6 +742,10 @@ ORDER BY total_gmv DESC;`;
       tab.selectedCell = null;
       tab.inspectorOpen = false;
       tab.sortCol = null;
+      tab.recordRowIdx = 0;
+      if (schemaChanged) {
+        tab.frozenCols = [];
+      }
       tab.lastExecutedSnapshot = Object.freeze({
         sql: frozen.executedSql,
         connectionId: tab.connectionId,
@@ -874,6 +893,11 @@ ORDER BY total_gmv DESC;`;
           limit: targetLimit,
         });
         const frozen = freezeQueryResult(res);
+        const prevRes = resultStore.get(tabId);
+        const schemaChanged =
+          !prevRes ||
+          prevRes.columns.length !== frozen.columns.length ||
+          prevRes.columns.some((c, i) => c.name !== frozen.columns[i]?.name);
         resultStore.set(tabId, frozen);
         tab.lastExecutedSnapshot = Object.freeze({
           sql: trimmed,
@@ -885,6 +909,10 @@ ORDER BY total_gmv DESC;`;
         tab.selectedCell = null;
         tab.inspectorOpen = false;
         tab.sortCol = null;
+        tab.recordRowIdx = 0;
+        if (schemaChanged) {
+          tab.frozenCols = [];
+        }
 
         const statsParts: string[] = [];
         if (frozen.kind === 'affected') {
