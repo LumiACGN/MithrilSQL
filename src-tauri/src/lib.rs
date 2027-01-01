@@ -20,7 +20,12 @@ use storage::{SchemaCacheStore, SqliteStore};
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_process::init())
         .setup(|app| {
+            #[cfg(desktop)]
+            app.handle()
+                .plugin(tauri_plugin_updater::Builder::new().build())?;
+
             let app_data_dir = app
                 .path()
                 .app_data_dir()
@@ -102,6 +107,10 @@ pub fn run() {
             commands::system::save_workspace_drafts,
             commands::system::clear_local_history_and_drafts,
             commands::system::get_process_memory_mb,
+            commands::system::get_distribution_mode,
+            commands::system::open_release_url,
+            commands::system::get_ignored_update_version,
+            commands::system::set_ignored_update_version,
             // Mithril Transmuter Codec Engine
             commands::codec::codec_transform,
             // Streaming Export

@@ -1,6 +1,7 @@
 import { onBeforeUnmount, onMounted } from 'vue';
 import { useTransmuterStore } from '@/stores/transmuter';
 import { useUiStore } from '@/stores/ui';
+import { useUpdaterStore } from '@/stores/updater';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { extractStatementAtCursor } from '@/utils/sqlStatement';
 
@@ -11,6 +12,7 @@ import { extractStatementAtCursor } from '@/utils/sqlStatement';
 export function useShortcuts() {
   const ui = useUiStore();
   const transmuter = useTransmuterStore();
+  const updater = useUpdaterStore();
   const workspace = useWorkspaceStore();
 
   function onKeyDown(e: KeyboardEvent) {
@@ -127,6 +129,11 @@ export function useShortcuts() {
       if (ui.connectionModalOpen) {
         e.preventDefault();
         ui.closeConnectionModal();
+        return;
+      }
+      if (updater.modalOpen && updater.status !== 'downloading' && updater.status !== 'installing') {
+        e.preventDefault();
+        updater.closeModal();
         return;
       }
       if (ui.columnJumpOpen) {

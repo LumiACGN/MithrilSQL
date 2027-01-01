@@ -167,6 +167,12 @@ impl SqliteStore {
                 sort_order INTEGER NOT NULL DEFAULT 0,
                 updated_at INTEGER NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS app_preferences (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL,
+                updated_at INTEGER NOT NULL
+            );
             "#,
         )
         .map_err(|e| map_sqlite_err("init_schema", e))?;
@@ -795,6 +801,46 @@ impl SqliteStore {
             cleared_drafts,
         })
     }
+
+    pub fn get_preference(&self, key: &str) -> AppResult<Option<String>> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| AppError::internal("SQLite mutex poisoned"))?;
+        conn.query_row(
+            "SELECT value FROM app_preferences WHERE key = ?1",
+            params![key],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| map_sqlite_err("get_preference", e))
+    }
+
+    pub fn set_preference(&self, key: &str, value: Option<&str>) -> AppResult<()> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| AppError::internal("SQLite mutex poisoned"))?;
+        match value.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(v) => {
+                let now = Utc::now().timestamp_millis();
+                conn.execute(
+                    "INSERT INTO app_preferences (key, value, updated_at)
+                     VALUES (?1, ?2, ?3)
+                     ON CONFLICT(key) DO UPDATE SET
+                         value = excluded.value,
+                         updated_at = excluded.updated_at",
+                    params![key, v, now],
+                )
+                .map_err(|e| map_sqlite_err("set_preference upsert", e))?;
+            }
+            None => {
+                conn.execute("DELETE FROM app_preferences WHERE key = ?1", params![key])
+                    .map_err(|e| map_sqlite_err("set_preference delete", e))?;
+            }
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -1030,5 +1076,30 @@ mod tests {
         assert!(store.list_query_history(None, 10).unwrap().is_empty());
         // Connection metadata must be preserved!
         assert!(store.get_connection("c1").unwrap().is_some());
+    }
+
+    #[test]
+    fn app_preferences_roundtrip_and_clear() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        assert_eq!(store.get_preference("ignored_update_version").unwrap(), None);
+
+        store
+            .set_preference("ignored_update_version", Some("0.6.0"))
+            .unwrap();
+        assert_eq!(
+            store.get_preference("ignored_update_version").unwrap().as_deref(),
+            Some("0.6.0")
+        );
+
+        store
+            .set_preference("ignored_update_version", Some("0.7.0"))
+            .unwrap();
+        assert_eq!(
+            store.get_preference("ignored_update_version").unwrap().as_deref(),
+            Some("0.7.0")
+        );
+
+        store.set_preference("ignored_update_version", None).unwrap();
+        assert_eq!(store.get_preference("ignored_update_version").unwrap(), None);
     }
 }

@@ -10,6 +10,7 @@ import { useTheme } from '@/composables/useTheme';
 import { useConnectionsStore } from '@/stores/connections';
 import { useScriptsStore } from '@/stores/scripts';
 import { useUiStore } from '@/stores/ui';
+import { useUpdaterStore } from '@/stores/updater';
 import { useWorkspaceStore } from '@/stores/workspace';
 import TitleBar from '@/components/layout/TitleBar.vue';
 import Sidebar from '@/components/layout/Sidebar.vue';
@@ -24,12 +25,14 @@ import CommandPalette from '@/components/overlays/CommandPalette.vue';
 import HistoryModal from '@/components/overlays/HistoryModal.vue';
 import ConnectionModal from '@/components/overlays/ConnectionModal.vue';
 import TransmuterModal from '@/components/overlays/TransmuterModal.vue';
+import UpdateModal from '@/components/overlays/UpdateModal.vue';
 import ConfirmDialog from '@/components/overlays/ConfirmDialog.vue';
 import ToastContainer from '@/components/overlays/ToastContainer.vue';
 
 const ui = useUiStore();
 const connStore = useConnectionsStore();
 const scriptsStore = useScriptsStore();
+const updater = useUpdaterStore();
 const workspace = useWorkspaceStore();
 
 useTheme();
@@ -88,6 +91,7 @@ onMounted(async () => {
   await scriptsStore.loadTree();
   await workspace.restoreDraftsOrWelcome();
   window.addEventListener('beforeunload', handleBeforeUnload);
+  updater.initBackgroundCheck();
 
   if (isTauriRuntime() && !disposed) {
     const unlisten = await listen<SchemaCacheSnapshot>('schema:updated', (event) => {
@@ -114,6 +118,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   disposed = true;
+  updater.cleanup();
   window.removeEventListener('beforeunload', handleBeforeUnload);
   void workspace.flushWorkspaceDrafts();
   if (ramTimer !== undefined) window.clearInterval(ramTimer);
@@ -229,6 +234,7 @@ onBeforeUnmount(() => {
     <HistoryModal @insert-sql="(sql) => sqlEditorRef?.insertText(sql)" />
     <TransmuterModal />
     <ConnectionModal />
+    <UpdateModal />
     <ConfirmDialog />
     <ToastContainer />
   </div>

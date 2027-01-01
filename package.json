@@ -1,7 +1,7 @@
 {
   "name": "mithrilsql",
   "private": true,
-  "version": "0.5.0",
+  "version": "0.6.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -26,6 +26,8 @@
     "@tanstack/vue-virtual": "^3.13.0",
     "@tauri-apps/api": "^2.2.0",
     "@tauri-apps/plugin-dialog": "^2.2.0",
+    "@tauri-apps/plugin-process": "^2.4.0",
+    "@tauri-apps/plugin-updater": "^2.14.1",
     "lucide-vue-next": "^0.475.0",
     "pinia": "^3.0.1",
     "vue": "^3.5.13"

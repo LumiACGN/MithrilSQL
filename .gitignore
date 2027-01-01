@@ -31,6 +31,10 @@ Thumbs.db
 *.sqlite3
 *.sql
 
+# Signing keys & updater signatures (NEVER commit private keys!)
+*.key
+*.sig
+
 # Release staging artifacts (never commit binaries/installers)
 *.exe
 *.msi

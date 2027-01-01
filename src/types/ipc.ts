@@ -410,3 +410,5 @@ export interface ClearLocalDataResult {
   readonly clearedHistory: number;
   readonly clearedDrafts: number;
 }
+
+export type DistributionMode = 'installer' | 'portable';

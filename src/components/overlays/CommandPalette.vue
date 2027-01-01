@@ -21,6 +21,7 @@ import { useConnectionsStore } from '@/stores/connections';
 import { useScriptsStore } from '@/stores/scripts';
 import { useTransmuterStore } from '@/stores/transmuter';
 import { useUiStore } from '@/stores/ui';
+import { useUpdaterStore } from '@/stores/updater';
 import { useWorkspaceStore } from '@/stores/workspace';
 
 interface PaletteItem {
@@ -44,6 +45,7 @@ const ui = useUiStore();
 const connStore = useConnectionsStore();
 const scriptsStore = useScriptsStore();
 const transmuter = useTransmuterStore();
+const updater = useUpdaterStore();
 const workspace = useWorkspaceStore();
 
 const inputRef = ref<HTMLInputElement | null>(null);
@@ -115,6 +117,16 @@ const allItems = computed<PaletteItem[]>(() => {
       hint: 'Ctrl+H',
       action: () => {
         ui.historyModalOpen = true;
+      },
+    },
+    {
+      id: 'cmd-check-update',
+      group: 'command',
+      groupLabel: '命令',
+      label: '检查应用更新 (Check for Updates)',
+      hint: updater.hasUnseenUpdate ? `v${updater.availableVersion}` : 'Update',
+      action: () => {
+        void updater.checkForUpdates({ silent: false });
       },
     },
     {

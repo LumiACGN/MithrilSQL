@@ -4,6 +4,7 @@ import {
   ArrowLeftRight,
   Check,
   Copy,
+  Download,
   Minus,
   Moon,
   PanelLeft,
@@ -17,10 +18,12 @@ import {
 import { isTauriRuntime } from '@/api/tauri';
 import { useTransmuterStore } from '@/stores/transmuter';
 import { useUiStore, type ThemeMode } from '@/stores/ui';
+import { useUpdaterStore } from '@/stores/updater';
 import { useWorkspaceStore } from '@/stores/workspace';
 
 const ui = useUiStore();
 const transmuter = useTransmuterStore();
+const updater = useUpdaterStore();
 const workspace = useWorkspaceStore();
 const appVersion = __APP_VERSION__;
 const isMaximized = ref(false);
@@ -171,12 +174,30 @@ onBeforeUnmount(() => {
           ✦
         </span>
 
-        <span
-          class="hidden sm:inline text-[9.5px] font-mono-code px-1.5 py-[0.5px] rounded border text-[var(--text-muted)]"
-          style="background-color: var(--bg-elevated); border-color: var(--border-subtle);"
+        <button
+          type="button"
+          class="hidden sm:inline-flex items-center gap-1 text-[9.5px] font-mono-code px-1.5 py-[0.5px] rounded border transition-colors hover:border-[var(--accent)]"
+          :style="
+            updater.hasUnseenUpdate
+              ? { backgroundColor: 'var(--accent-soft)', borderColor: 'var(--accent)', color: 'var(--accent)' }
+              : { backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }
+          "
+          :title="updater.hasUnseenUpdate ? `发现新版本 v${updater.availableVersion}，点击查看` : '点击检查更新'"
+          @click="updater.openModalOrCheck()"
         >
-          v{{ appVersion }}
-        </span>
+          <span>v{{ appVersion }}</span>
+          <span
+            v-if="updater.hasUnseenUpdate && ui.decorEnabled && ui.theme !== 'dark'"
+            class="text-[8.5px] font-semibold"
+          >
+            ✦ NEW
+          </span>
+          <span
+            v-else-if="updater.hasUnseenUpdate"
+            class="w-[5px] h-[5px] rounded-full"
+            style="background-color: var(--accent);"
+          ></span>
+        </button>
       </div>
     </div>
 
@@ -305,6 +326,32 @@ onBeforeUnmount(() => {
           </button>
 
           <div class="my-1.5 h-[1px]" style="background-color: var(--border-subtle);"></div>
+
+          <button
+            type="button"
+            class="w-full px-2 py-1.5 rounded-md flex items-center justify-between gap-2 text-left transition-colors hover:bg-[var(--bg-hover)] text-[var(--text-primary)]"
+            @click="
+              themeMenuOpen = false;
+              updater.checkForUpdates({ silent: false });
+            "
+          >
+            <div class="flex items-center gap-2 min-w-0">
+              <Download class="w-3.5 h-3.5 shrink-0" style="color: var(--accent);" />
+              <div class="min-w-0">
+                <div class="text-[11.5px] font-medium">检查更新</div>
+                <div class="text-[10px] text-[var(--text-muted)]">
+                  {{ updater.hasUnseenUpdate ? `发现新版本 v${updater.availableVersion}` : `当前 v${appVersion}` }}
+                </div>
+              </div>
+            </div>
+            <span
+              v-if="updater.hasUnseenUpdate"
+              class="text-[9px] font-mono-code font-semibold px-1.5 py-[1px] rounded"
+              style="color: var(--accent); background-color: var(--accent-soft);"
+            >
+              NEW
+            </span>
+          </button>
 
           <button
             type="button"

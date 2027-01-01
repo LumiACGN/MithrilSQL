@@ -6,6 +6,7 @@ import type {
   ConnectionConfig,
   ConnectionTestResult,
   DatabaseInfo,
+  DistributionMode,
   EstimateTableRowsRequest,
   ExecuteQueryRequest,
   ExplainQueryRequest,
@@ -651,4 +652,22 @@ export async function apiClearLocalHistoryAndDrafts(): Promise<ClearLocalDataRes
     mockHistory.length = 0;
     return { clearedHistory: h, clearedDrafts: 0 };
   });
+}
+
+export async function apiGetDistributionMode(): Promise<DistributionMode> {
+  return callLive('get_distribution_mode', undefined, () => 'portable');
+}
+
+export async function apiOpenReleaseUrl(url: string): Promise<void> {
+  return callLive('open_release_url', { url }, () => {
+    window.open(url, '_blank', 'noopener,noreferrer');
+  });
+}
+
+export async function apiGetIgnoredUpdateVersion(): Promise<string | null> {
+  return callLive('get_ignored_update_version', undefined, () => null);
+}
+
+export async function apiSetIgnoredUpdateVersion(version: string | null): Promise<void> {
+  return callLive('set_ignored_update_version', { version }, () => undefined);
 }

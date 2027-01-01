@@ -78,6 +78,8 @@ jobs:
         env:
           APPIMAGE_EXTRACT_AND_RUN: "1"
           CI: "true"
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: pnpm tauri build --target ${{ matrix.rust_target }} --bundles ${{ matrix.bundles }}
 
       - name: Stage Windows artifacts
@@ -89,6 +91,9 @@ jobs:
           $nsisDir = "src-tauri/target/${{ matrix.rust_target }}/release/bundle/nsis"
           $exePath = "src-tauri/target/${{ matrix.rust_target }}/release/mithrilsql.exe"
           Copy-Item "$nsisDir/*.exe" -Destination release-assets/
+          if (Test-Path "$nsisDir/*.sig") {
+            Copy-Item "$nsisDir/*.sig" -Destination release-assets/
+          }
           Compress-Archive -Path $exePath -DestinationPath "release-assets/MithrilSQL_${ver}_windows_x64_portable.zip" -Force
           Get-ChildItem release-assets/
 
@@ -98,6 +103,12 @@ jobs:
         run: |
           mkdir -p release-assets
           cp "src-tauri/target/${{ matrix.rust_target }}/release/bundle/dmg/"*.dmg release-assets/
+          if ls "src-tauri/target/${{ matrix.rust_target }}/release/bundle/macos/"*.app.tar.gz >/dev/null 2>&1; then
+            cp "src-tauri/target/${{ matrix.rust_target }}/release/bundle/macos/"*.app.tar.gz release-assets/
+          fi
+          if ls "src-tauri/target/${{ matrix.rust_target }}/release/bundle/macos/"*.app.tar.gz.sig >/dev/null 2>&1; then
+            cp "src-tauri/target/${{ matrix.rust_target }}/release/bundle/macos/"*.app.tar.gz.sig release-assets/
+          fi
           ls -lh release-assets/
 
       - name: Stage Linux artifacts
@@ -107,6 +118,9 @@ jobs:
           mkdir -p release-assets
           cp "src-tauri/target/${{ matrix.rust_target }}/release/bundle/deb/"*.deb release-assets/
           cp "src-tauri/target/${{ matrix.rust_target }}/release/bundle/appimage/"*.AppImage release-assets/
+          if ls "src-tauri/target/${{ matrix.rust_target }}/release/bundle/appimage/"*.AppImage.sig >/dev/null 2>&1; then
+            cp "src-tauri/target/${{ matrix.rust_target }}/release/bundle/appimage/"*.AppImage.sig release-assets/
+          fi
           ls -lh release-assets/
 
       - name: Upload build artifacts
@@ -127,6 +141,59 @@ jobs:
         with:
           path: release-assets
           merge-multiple: true
+
+      - name: Generate updater latest.json when signatures are present
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          import datetime, glob, json, os
+
+          tag = os.environ["RELEASE_TAG"]
+          version = tag.lstrip("v")
+          repo = os.environ["REPO"]
+          base_url = f"https://github.com/{repo}/releases/download/{tag}"
+
+          def read_sig(pattern):
+              matches = sorted(glob.glob(f"release-assets/{pattern}"))
+              if not matches:
+                  return None, None
+              sig_path = matches[0]
+              file_name = os.path.basename(sig_path[:-4])
+              with open(sig_path, "r", encoding="utf-8") as f:
+                  return file_name, f.read().strip()
+
+          platforms = {}
+          win_file, win_sig = read_sig("*-setup.exe.sig")
+          if win_file and win_sig:
+              platforms["windows-x86_64"] = {"signature": win_sig, "url": f"{base_url}/{win_file}"}
+
+          mac_arm_file, mac_arm_sig = read_sig("*aarch64*.app.tar.gz.sig")
+          if mac_arm_file and mac_arm_sig:
+              platforms["darwin-aarch64"] = {"signature": mac_arm_sig, "url": f"{base_url}/{mac_arm_file}"}
+
+          mac_x64_file, mac_x64_sig = read_sig("*x64*.app.tar.gz.sig")
+          if mac_x64_file and mac_x64_sig:
+              platforms["darwin-x86_64"] = {"signature": mac_x64_sig, "url": f"{base_url}/{mac_x64_file}"}
+
+          linux_file, linux_sig = read_sig("*.AppImage.sig")
+          if linux_file and linux_sig:
+              platforms["linux-x86_64"] = {"signature": linux_sig, "url": f"{base_url}/{linux_file}"}
+
+          if not platforms:
+              print("No .sig files found — skipping latest.json generation.")
+          else:
+              manifest = {
+                  "version": version,
+                  "notes": f"MithrilSQL {tag} — 查看 GitHub Releases 获取完整更新日志。",
+                  "pub_date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                  "platforms": platforms,
+              }
+              with open("release-assets/latest.json", "w", encoding="utf-8") as f:
+                  json.dump(manifest, f, ensure_ascii=False, indent=2)
+              print(f"Generated release-assets/latest.json with platforms: {list(platforms.keys())}")
+          PY
 
       - name: List staged release assets
         run: ls -lh release-assets/
