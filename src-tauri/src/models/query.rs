@@ -67,3 +67,60 @@ pub struct QueryResult {
     pub stats: QueryStats,
     pub executed_sql: String,
 }
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum SortDirection {
+    Asc,
+    Desc,
+}
+
+impl SortDirection {
+    pub fn as_sql(self) -> &'static str {
+        match self {
+            SortDirection::Asc => "ASC",
+            SortDirection::Desc => "DESC",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowseTableRequest {
+    pub query_id: String,
+    pub connection_id: String,
+    pub database: String,
+    pub table: String,
+    pub page: u32,
+    pub page_size: u32,
+    pub sort_column: Option<String>,
+    pub sort_dir: Option<SortDirection>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TableBrowseResult {
+    pub result: QueryResult,
+    pub page: u32,
+    pub page_size: u32,
+    pub has_next_page: bool,
+    pub sort_column: Option<String>,
+    pub sort_dir: Option<SortDirection>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EstimateTableRowsRequest {
+    pub connection_id: String,
+    pub database: String,
+    pub table: String,
+    pub exact: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TableRowCountResult {
+    pub count: String,
+    pub exact: bool,
+    pub elapsed_ms: u64,
+}

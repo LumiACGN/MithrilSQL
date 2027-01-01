@@ -11,14 +11,15 @@ use duckdb::{AccessMode, Config, Connection, Error as DuckError, InterruptHandle
 use serde_json::{Map as JsonMap, Value as JsonValue};
 use tokio_util::sync::CancellationToken;
 
-use crate::engines::limit::apply_default_limit;
+use crate::engines::limit::resolve_limit_policy;
 use crate::engines::DatabaseEngine;
 use crate::error::{AppError, AppResult, ErrorCode};
 use crate::models::{
-    CachedColumnSnapshot, CachedDatabaseSnapshot, CachedTableSnapshot, ColumnMeta, ColumnSchema,
-    ConnectionConfig, ConnectionTestResult, DatabaseInfo, ExecuteQueryRequest, IndexSchema,
-    LogicalType, QueryResult, QueryResultKind, QueryStats, SchemaCacheSnapshot, TableInfo,
-    TableSchema,
+    BrowseTableRequest, CachedColumnSnapshot, CachedDatabaseSnapshot, CachedTableSnapshot,
+    ColumnMeta, ColumnSchema, ConnectionConfig, ConnectionTestResult, DatabaseInfo,
+    EstimateTableRowsRequest, ExecuteQueryRequest, IndexSchema, LogicalType, QueryResult,
+    QueryResultKind, QueryStats, SchemaCacheSnapshot, TableBrowseResult, TableInfo,
+    TableRowCountResult, TableSchema,
 };
 use crate::tunnel::ssh::expand_tilde;
 
@@ -827,10 +828,10 @@ impl DatabaseEngine for DuckDbEngine {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(ToOwned::to_owned);
-        let transform = apply_default_limit(&req.sql, req.limit);
-        let exec_sql = transform.sql.clone();
-        let applied_limit = transform.applied_limit;
-        let fetch_limit = transform.fetch_limit;
+        let policy = resolve_limit_policy(&req.sql, req.limit);
+        let exec_sql = policy.sql.clone();
+        let applied_limit = policy.applied_limit;
+        let fetch_limit = policy.fetch_limit;
 
         tokio::task::spawn_blocking(move || {
             let started = Instant::now();
@@ -995,6 +996,253 @@ impl DatabaseEngine for DuckDbEngine {
                 jh.abort();
             }
             result
+        })
+        .await
+        .map_err(|e| AppError::internal(format!("DuckDB task join error: {e}")))?
+    }
+
+    async fn browse_table_data(
+        &self,
+        req: &BrowseTableRequest,
+        cancel_token: CancellationToken,
+    ) -> AppResult<TableBrowseResult> {
+        let cfg = self.config.clone();
+        let conn_arc = Arc::clone(&self.conn);
+        let interrupts_arc = Arc::clone(&self.interrupts);
+        let query_id = req.query_id.clone();
+        let schema = if req.database.trim().is_empty() {
+            "main".to_string()
+        } else {
+            req.database.trim().to_string()
+        };
+        let table = req.table.trim().to_string();
+        let page = req.page.max(1);
+        let page_size = req.page_size.clamp(1, 2000);
+        let offset = u64::from(page - 1) * u64::from(page_size);
+        let probe_limit = u64::from(page_size) + 1;
+        let sort_col_opt = req
+            .sort_column
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned);
+        let sort_dir = req.sort_dir;
+
+        tokio::task::spawn_blocking(move || {
+            let started = Instant::now();
+            let mut guard = conn_arc
+                .lock()
+                .map_err(|_| AppError::internal("DuckDB connection mutex poisoned"))?;
+            let conn = ensure_conn(&mut guard, &cfg)?;
+
+            let order_clause = if let Some(ref col) = sort_col_opt {
+                let exists: Option<i64> = conn
+                    .query_row(
+                        "SELECT 1 FROM duckdb_columns() \
+                         WHERE database_name = current_catalog() AND schema_name = ?1 AND table_name = ?2 AND column_name = ?3 \
+                         LIMIT 1",
+                        [&schema, &table, col],
+                        |r| r.get(0),
+                    )
+                    .ok();
+                if exists.is_none() {
+                    return Err(AppError::new(
+                        ErrorCode::SqlError,
+                        format!("Column '{col}' does not exist in table '{schema}'.'{table}'"),
+                    ));
+                }
+                let dir = sort_dir.map(|d| d.as_sql()).unwrap_or("ASC");
+                format!(" ORDER BY {} {dir}", quote_ident(col))
+            } else {
+                String::new()
+            };
+
+            if cancel_token.is_cancelled() {
+                return Err(AppError::new(ErrorCode::Cancelled, "Query cancelled"));
+            }
+
+            let ih = conn.interrupt_handle();
+            if let Ok(mut map) = interrupts_arc.lock() {
+                map.insert(query_id.clone(), Arc::clone(&ih));
+            }
+            let _interrupt_guard = InterruptGuard {
+                map: Arc::clone(&interrupts_arc),
+                query_id: query_id.clone(),
+            };
+
+            let watcher_token = cancel_token.clone();
+            let watcher_ih = Arc::clone(&ih);
+            let done_token = CancellationToken::new();
+            let done_clone = done_token.clone();
+            let watcher = tokio::runtime::Handle::try_current().ok().map(|rt| {
+                rt.spawn(async move {
+                    tokio::select! {
+                        _ = watcher_token.cancelled() => {
+                            watcher_ih.interrupt();
+                        }
+                        _ = done_clone.cancelled() => {}
+                    }
+                })
+            });
+
+            let exec_sql = format!(
+                "SELECT * FROM {}.{}{order_clause} LIMIT {probe_limit} OFFSET {offset}",
+                quote_ident(&schema),
+                quote_ident(&table),
+            );
+
+            let res = (|| -> AppResult<TableBrowseResult> {
+                let mut stmt = conn
+                    .prepare(&exec_sql)
+                    .map_err(|e| map_duck_err(e, cancel_token.is_cancelled()))?;
+                let mut rows_cursor = stmt
+                    .query([])
+                    .map_err(|e| map_duck_err(e, cancel_token.is_cancelled()))?;
+                let col_count = rows_cursor.as_ref().map(|s| s.column_count()).unwrap_or(0);
+                let columns: Vec<ColumnMeta> = if col_count > 0 {
+                    let stmt_ref = rows_cursor.as_ref().unwrap();
+                    (0..col_count)
+                        .map(|i| {
+                            let name = stmt_ref
+                                .column_name(i)
+                                .map(|s| s.to_owned())
+                                .unwrap_or_else(|_| format!("col_{i}"));
+                            let dt = stmt_ref.column_type(i);
+                            ColumnMeta {
+                                name,
+                                raw_type: arrow_type_to_display(&dt),
+                                logical_type: classify_arrow_type(&dt),
+                                nullable: true,
+                            }
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+
+                let mut rows: Vec<Vec<Option<String>>> = Vec::new();
+                let mut has_next_page = false;
+                let mut hit_hard_cap = false;
+                let mut approx_bytes: usize = 0;
+
+                while let Some(row) = rows_cursor
+                    .next()
+                    .map_err(|e| map_duck_err(e, cancel_token.is_cancelled()))?
+                {
+                    if cancel_token.is_cancelled() {
+                        return Err(AppError::new(ErrorCode::Cancelled, "Query cancelled"));
+                    }
+                    if rows.len() >= page_size as usize {
+                        has_next_page = true;
+                        break;
+                    }
+                    let mut out_row = Vec::with_capacity(col_count);
+                    for i in 0..col_count {
+                        let cell = match row.get_ref(i) {
+                            Ok(val_ref) => format_value_ref(val_ref),
+                            Err(e) => return Err(map_duck_err(e, cancel_token.is_cancelled())),
+                        };
+                        if let Some(ref s) = cell {
+                            approx_bytes = approx_bytes.saturating_add(s.len());
+                        }
+                        out_row.push(cell);
+                    }
+                    rows.push(out_row);
+                    if approx_bytes >= MAX_RESULT_BYTES {
+                        hit_hard_cap = true;
+                        break;
+                    }
+                }
+
+                let row_count = rows.len();
+                Ok(TableBrowseResult {
+                    result: QueryResult {
+                        query_id: query_id.clone(),
+                        kind: QueryResultKind::Rows,
+                        columns,
+                        rows,
+                        stats: QueryStats {
+                            elapsed_ms: started.elapsed().as_millis() as u64,
+                            row_count,
+                            affected_rows: None,
+                            bytes_read: None,
+                            rows_read: None,
+                            applied_limit: None,
+                            truncated: hit_hard_cap,
+                        },
+                        executed_sql: exec_sql,
+                    },
+                    page,
+                    page_size,
+                    has_next_page,
+                    sort_column: sort_col_opt,
+                    sort_dir,
+                })
+            })();
+
+            done_token.cancel();
+            if let Some(jh) = watcher {
+                jh.abort();
+            }
+            res
+        })
+        .await
+        .map_err(|e| AppError::internal(format!("DuckDB task join error: {e}")))?
+    }
+
+    async fn estimate_table_rows(
+        &self,
+        req: &EstimateTableRowsRequest,
+    ) -> AppResult<TableRowCountResult> {
+        let cfg = self.config.clone();
+        let conn_arc = Arc::clone(&self.conn);
+        let schema = if req.database.trim().is_empty() {
+            "main".to_string()
+        } else {
+            req.database.trim().to_string()
+        };
+        let table = req.table.trim().to_string();
+        let exact = req.exact;
+
+        tokio::task::spawn_blocking(move || {
+            let started = Instant::now();
+            let mut guard = conn_arc
+                .lock()
+                .map_err(|_| AppError::internal("DuckDB connection mutex poisoned"))?;
+            let conn = ensure_conn(&mut guard, &cfg)?;
+
+            if !exact {
+                let est: Option<Option<i64>> = conn
+                    .query_row(
+                        "SELECT estimated_size FROM duckdb_tables() \
+                         WHERE database_name = current_catalog() AND schema_name = ?1 AND table_name = ?2 \
+                         LIMIT 1",
+                        [&schema, &table],
+                        |r| r.get(0),
+                    )
+                    .ok();
+                if let Some(Some(n)) = est {
+                    return Ok(TableRowCountResult {
+                        count: n.to_string(),
+                        exact: false,
+                        elapsed_ms: started.elapsed().as_millis() as u64,
+                    });
+                }
+            }
+
+            let sql = format!(
+                "SELECT COUNT(*) FROM {}.{}",
+                quote_ident(&schema),
+                quote_ident(&table),
+            );
+            let cnt: i64 = conn
+                .query_row(&sql, [], |r| r.get(0))
+                .map_err(|e| map_duck_err(e, false))?;
+            Ok(TableRowCountResult {
+                count: cnt.to_string(),
+                exact: true,
+                elapsed_ms: started.elapsed().as_millis() as u64,
+            })
         })
         .await
         .map_err(|e| AppError::internal(format!("DuckDB task join error: {e}")))?
@@ -1167,9 +1415,126 @@ mod tests {
             .execute_query(&exec_req("SELECT range AS n FROM range(5)", Some(2)), CancellationToken::new())
             .await
             .unwrap();
+        assert_eq!(res.executed_sql, "SELECT range AS n FROM range(5)");
         assert_eq!(res.stats.applied_limit, Some(2));
         assert!(res.stats.truncated);
         assert_eq!(res.rows.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn explicit_limit_is_respected_without_rewriting() {
+        let engine = DuckDbEngine::new(make_cfg(":memory:", false)).unwrap();
+        let res = engine
+            .execute_query(
+                &exec_req("SELECT range AS n FROM range(10) LIMIT 4;", Some(2)),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.executed_sql, "SELECT range AS n FROM range(10) LIMIT 4");
+        assert_eq!(res.stats.applied_limit, None);
+        assert!(!res.stats.truncated);
+        assert_eq!(res.rows.len(), 4);
+    }
+
+    #[tokio::test]
+    async fn browse_table_pagination_sorting_and_sqli_guard() {
+        use crate::models::SortDirection;
+
+        let engine = DuckDbEngine::new(make_cfg(":memory:", false)).unwrap();
+        engine
+            .execute_query(
+                &exec_req(
+                    "CREATE TABLE scores (id INT PRIMARY KEY, score INT);
+                     INSERT INTO scores VALUES (1, 50), (2, 10), (3, 90), (4, 30), (5, 70);",
+                    None,
+                ),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+
+        let p1 = engine
+            .browse_table_data(
+                &BrowseTableRequest {
+                    query_id: uuid::Uuid::new_v4().to_string(),
+                    connection_id: "duck-test".to_string(),
+                    database: "main".to_string(),
+                    table: "scores".to_string(),
+                    page: 1,
+                    page_size: 2,
+                    sort_column: Some("score".to_string()),
+                    sort_dir: Some(SortDirection::Desc),
+                },
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        assert!(p1.has_next_page);
+        assert_eq!(p1.result.rows.len(), 2);
+        assert_eq!(p1.result.rows[0][1].as_deref(), Some("90"));
+        assert_eq!(p1.result.rows[1][1].as_deref(), Some("70"));
+
+        let p3 = engine
+            .browse_table_data(
+                &BrowseTableRequest {
+                    query_id: uuid::Uuid::new_v4().to_string(),
+                    connection_id: "duck-test".to_string(),
+                    database: "main".to_string(),
+                    table: "scores".to_string(),
+                    page: 3,
+                    page_size: 2,
+                    sort_column: Some("score".to_string()),
+                    sort_dir: Some(SortDirection::Desc),
+                },
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        assert!(!p3.has_next_page);
+        assert_eq!(p3.result.rows.len(), 1);
+        assert_eq!(p3.result.rows[0][1].as_deref(), Some("10"));
+
+        let sqli = engine
+            .browse_table_data(
+                &BrowseTableRequest {
+                    query_id: uuid::Uuid::new_v4().to_string(),
+                    connection_id: "duck-test".to_string(),
+                    database: "main".to_string(),
+                    table: "scores".to_string(),
+                    page: 1,
+                    page_size: 2,
+                    sort_column: Some("id; DROP TABLE scores--".to_string()),
+                    sort_dir: Some(SortDirection::Asc),
+                },
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(sqli.code, ErrorCode::SqlError);
+
+        let est = engine
+            .estimate_table_rows(&EstimateTableRowsRequest {
+                connection_id: "duck-test".to_string(),
+                database: "main".to_string(),
+                table: "scores".to_string(),
+                exact: false,
+            })
+            .await
+            .unwrap();
+        assert_eq!(est.count, "5");
+
+        let exact = engine
+            .estimate_table_rows(&EstimateTableRowsRequest {
+                connection_id: "duck-test".to_string(),
+                database: "main".to_string(),
+                table: "scores".to_string(),
+                exact: true,
+            })
+            .await
+            .unwrap();
+        assert_eq!(exact.count, "5");
+        assert!(exact.exact);
     }
 
     #[tokio::test]

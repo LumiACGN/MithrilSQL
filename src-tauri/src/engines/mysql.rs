@@ -11,14 +11,15 @@ use mysql_async::{Conn, OptsBuilder, Pool, PoolConstraints, PoolOpts, Row, SslOp
 use tokio::sync::RwLock;
 use tokio_util::sync::CancellationToken;
 
-use crate::engines::limit::apply_default_limit;
+use crate::engines::limit::resolve_limit_policy;
 use crate::engines::DatabaseEngine;
 use crate::error::{AppError, AppResult, ErrorCode};
 use crate::models::{
-    CachedColumnSnapshot, CachedDatabaseSnapshot, CachedTableSnapshot, ColumnMeta, ColumnSchema,
-    ConnectionConfig, ConnectionTestResult, DatabaseInfo, ExecuteQueryRequest, IndexSchema,
-    LogicalType, QueryResult, QueryResultKind, QueryStats, SchemaCacheSnapshot, TableInfo,
-    TableSchema,
+    BrowseTableRequest, CachedColumnSnapshot, CachedDatabaseSnapshot, CachedTableSnapshot,
+    ColumnMeta, ColumnSchema, ConnectionConfig, ConnectionTestResult, DatabaseInfo,
+    EstimateTableRowsRequest, ExecuteQueryRequest, IndexSchema, LogicalType, QueryResult,
+    QueryResultKind, QueryStats, SchemaCacheSnapshot, TableBrowseResult, TableInfo,
+    TableRowCountResult, TableSchema,
 };
 
 const HARD_MAX_ROWS: usize = 50_000;
@@ -290,6 +291,193 @@ impl MysqlEngine {
         if let Ok(mut ctrl) = self.get_conn().await {
             let _ = ctrl.query_drop(format!("KILL QUERY {thread_id}")).await;
         }
+    }
+
+    /// Streams rows without rewriting SQL. Returns `(result, hit_row_cap, hit_hard_cap)`.
+    /// When any mid-stream cut occurs (`hit_row_cap`, `hit_hard_cap`, `Cancelled`, or `Err`),
+    /// the physical connection is destroyed rather than returned dirty to the pool.
+    async fn stream_query(
+        &self,
+        query_id: &str,
+        database: Option<&str>,
+        sql: &str,
+        applied_limit: Option<u32>,
+        fetch_limit: Option<usize>,
+        is_browse: bool,
+        cancel_token: CancellationToken,
+    ) -> AppResult<(QueryResult, bool, bool)> {
+        let mut conn = self.get_conn().await?;
+        let thread_id = conn.id();
+
+        let target_db = database
+            .filter(|s| !s.trim().is_empty())
+            .or(self.default_database.as_deref());
+        if let Some(db) = target_db {
+            conn.query_drop(format!("USE {}", escape_ident(db)))
+                .await
+                .map_err(map_mysql_err)?;
+        }
+
+        let started = Instant::now();
+
+        {
+            let mut map = self.active_threads.write().await;
+            map.insert(query_id.to_string(), thread_id);
+        }
+        let mut thread_guard = ActiveThreadGuard {
+            map: Arc::clone(&self.active_threads),
+            query_id: Some(query_id.to_string()),
+        };
+
+        let outcome: AppResult<(QueryResult, bool, bool)> = async {
+            let mut result = tokio::select! {
+                res = conn.query_iter(sql) => res.map_err(map_mysql_err)?,
+                _ = cancel_token.cancelled() => {
+                    return Err(AppError::new(ErrorCode::Cancelled, "Query cancelled"));
+                }
+            };
+
+            let raw_cols: Vec<(ColumnMeta, ColumnType)> = result
+                .columns_ref()
+                .iter()
+                .map(|c| {
+                    let (raw_type, logical_type) = classify_mysql_column(c);
+                    let nullable = !c.flags().contains(ColumnFlags::NOT_NULL_FLAG);
+                    let meta = ColumnMeta {
+                        name: c.name_str().into_owned(),
+                        raw_type,
+                        logical_type,
+                        nullable,
+                    };
+                    (meta, c.column_type())
+                })
+                .collect();
+
+            if raw_cols.is_empty() {
+                let affected_rows = result.affected_rows();
+                let _ = result.drop_result().await;
+                let elapsed_ms = started.elapsed().as_millis() as u64;
+                return Ok((
+                    QueryResult {
+                        query_id: query_id.to_string(),
+                        kind: QueryResultKind::Affected,
+                        columns: Vec::new(),
+                        rows: Vec::new(),
+                        stats: QueryStats {
+                            elapsed_ms,
+                            row_count: 0,
+                            affected_rows: Some(affected_rows),
+                            bytes_read: None,
+                            rows_read: None,
+                            applied_limit: None,
+                            truncated: false,
+                        },
+                        executed_sql: sql.to_string(),
+                    },
+                    false,
+                    false,
+                ));
+            }
+
+            let columns: Vec<ColumnMeta> = raw_cols.iter().map(|(m, _)| m.clone()).collect();
+            let col_types: Vec<ColumnType> = raw_cols.iter().map(|(_, t)| *t).collect();
+            let mut rows: Vec<Vec<Option<String>>> = Vec::new();
+            let mut approx_bytes: usize = 0;
+            let mut hit_row_cap = false;
+            let mut hit_hard_cap = false;
+
+            {
+                let mut stream = result
+                    .stream::<Row>()
+                    .await
+                    .map_err(map_mysql_err)?
+                    .ok_or_else(|| AppError::internal("Failed to open MySQL row stream"))?;
+
+                loop {
+                    let next_item = tokio::select! {
+                        item = stream.next() => item,
+                        _ = cancel_token.cancelled() => {
+                            return Err(AppError::new(ErrorCode::Cancelled, "Query cancelled"));
+                        }
+                    };
+                    let Some(row_res) = next_item else {
+                        break;
+                    };
+                    let row = row_res.map_err(map_mysql_err)?;
+                    if let Some(cap) = fetch_limit {
+                        if rows.len() >= cap {
+                            hit_row_cap = true;
+                            break;
+                        }
+                    }
+                    if rows.len() >= HARD_MAX_ROWS || approx_bytes >= HARD_MAX_BYTES {
+                        hit_hard_cap = true;
+                        break;
+                    }
+                    let mut out_row = Vec::with_capacity(columns.len());
+                    for (i, col_meta) in columns.iter().enumerate() {
+                        let val = row.get::<Value, _>(i).unwrap_or(Value::NULL);
+                        let cell = value_to_option_string(val, col_meta, col_types[i]);
+                        if let Some(ref s) = cell {
+                            approx_bytes = approx_bytes.saturating_add(s.len());
+                        }
+                        out_row.push(cell);
+                    }
+                    rows.push(out_row);
+                }
+            }
+
+            let elapsed_ms = started.elapsed().as_millis() as u64;
+            let row_count = rows.len();
+            let truncated = if is_browse {
+                hit_hard_cap
+            } else {
+                hit_row_cap || hit_hard_cap
+            };
+
+            Ok((
+                QueryResult {
+                    query_id: query_id.to_string(),
+                    kind: QueryResultKind::Rows,
+                    columns,
+                    rows,
+                    stats: QueryStats {
+                        elapsed_ms,
+                        row_count,
+                        affected_rows: None,
+                        bytes_read: None,
+                        rows_read: None,
+                        applied_limit,
+                        truncated,
+                    },
+                    executed_sql: sql.to_string(),
+                },
+                hit_row_cap,
+                hit_hard_cap,
+            ))
+        }
+        .await;
+
+        {
+            let mut map = self.active_threads.write().await;
+            map.remove(query_id);
+        }
+        thread_guard.disarm();
+
+        // Pool hygiene: never return a mid-stream / truncated / cancelled / errored
+        // connection back into the pool where unread packets could block or corrupt later queries.
+        let need_kill_and_drop = match &outcome {
+            Ok((_, hit_row_cap, hit_hard_cap)) => *hit_row_cap || *hit_hard_cap,
+            Err(e) => e.code == ErrorCode::Cancelled,
+        };
+        if need_kill_and_drop {
+            self.kill_thread(thread_id).await;
+            let _ = conn.disconnect().await;
+        } else if outcome.is_err() {
+            let _ = conn.disconnect().await;
+        }
+
+        outcome
     }
 }
 
@@ -586,162 +774,118 @@ impl DatabaseEngine for MysqlEngine {
         req: &ExecuteQueryRequest,
         cancel_token: CancellationToken,
     ) -> AppResult<QueryResult> {
-        let mut conn = self.get_conn().await?;
-        let thread_id = conn.id();
+        let policy = resolve_limit_policy(&req.sql, req.limit);
+        let (result, _, _) = self
+            .stream_query(
+                &req.query_id,
+                req.database.as_deref(),
+                &policy.sql,
+                policy.applied_limit,
+                policy.fetch_limit,
+                false,
+                cancel_token,
+            )
+            .await?;
+        Ok(result)
+    }
 
-        let target_db = req
-            .database
-            .as_deref()
-            .filter(|s| !s.trim().is_empty())
-            .or(self.default_database.as_deref());
-        if let Some(db) = target_db {
-            conn.query_drop(format!("USE {}", escape_ident(db)))
+    async fn browse_table_data(
+        &self,
+        req: &BrowseTableRequest,
+        cancel_token: CancellationToken,
+    ) -> AppResult<TableBrowseResult> {
+        let page = req.page.max(1);
+        let page_size = req.page_size.clamp(1, 2000);
+        let offset = u64::from(page - 1) * u64::from(page_size);
+        let probe_limit = u64::from(page_size) + 1;
+
+        let order_clause = if let Some(ref col) = req.sort_column.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            let mut meta_conn = self.get_conn().await?;
+            let exists: Option<i64> = meta_conn
+                .exec_first(
+                    "SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND COLUMN_NAME = ? LIMIT 1",
+                    (&req.database, &req.table, *col),
+                )
                 .await
                 .map_err(map_mysql_err)?;
-        }
-
-        let transformed = apply_default_limit(&req.sql, req.limit);
-        let started = Instant::now();
-
-        {
-            let mut map = self.active_threads.write().await;
-            map.insert(req.query_id.clone(), thread_id);
-        }
-        let mut thread_guard = ActiveThreadGuard {
-            map: Arc::clone(&self.active_threads),
-            query_id: Some(req.query_id.clone()),
+            if exists.is_none() {
+                return Err(AppError::new(
+                    ErrorCode::SqlError,
+                    format!("Column '{col}' does not exist in table '{}'.'{}'", req.database, req.table),
+                ));
+            }
+            let dir = req.sort_dir.map(|d| d.as_sql()).unwrap_or("ASC");
+            format!(" ORDER BY {} {dir}", escape_ident(col))
+        } else {
+            String::new()
         };
 
-        let outcome: AppResult<QueryResult> = async {
-            let mut result = tokio::select! {
-                res = conn.query_iter(&transformed.sql) => res.map_err(map_mysql_err)?,
-                _ = cancel_token.cancelled() => {
-                    return Err(AppError::new(ErrorCode::Cancelled, "Query cancelled"));
-                }
-            };
+        let sql = format!(
+            "SELECT * FROM {}.{}{order_clause} LIMIT {probe_limit} OFFSET {offset}",
+            escape_ident(&req.database),
+            escape_ident(&req.table),
+        );
 
-            let raw_cols: Vec<(ColumnMeta, ColumnType)> = result
-                .columns_ref()
-                .iter()
-                .map(|c| {
-                    let (raw_type, logical_type) = classify_mysql_column(c);
-                    let nullable = !c.flags().contains(ColumnFlags::NOT_NULL_FLAG);
-                    let meta = ColumnMeta {
-                        name: c.name_str().into_owned(),
-                        raw_type,
-                        logical_type,
-                        nullable,
-                    };
-                    (meta, c.column_type())
-                })
-                .collect();
+        let (result, has_next_page, _) = self
+            .stream_query(
+                &req.query_id,
+                Some(&req.database),
+                &sql,
+                None,
+                Some(page_size as usize),
+                true,
+                cancel_token,
+            )
+            .await?;
 
-            if raw_cols.is_empty() {
-                let affected_rows = result.affected_rows();
-                let _ = result.drop_result().await;
-                let elapsed_ms = started.elapsed().as_millis() as u64;
-                return Ok(QueryResult {
-                    query_id: req.query_id.clone(),
-                    kind: QueryResultKind::Affected,
-                    columns: Vec::new(),
-                    rows: Vec::new(),
-                    stats: QueryStats {
-                        elapsed_ms,
-                        row_count: 0,
-                        affected_rows: Some(affected_rows),
-                        bytes_read: None,
-                        rows_read: None,
-                        applied_limit: None,
-                        truncated: false,
-                    },
-                    executed_sql: transformed.sql.clone(),
+        Ok(TableBrowseResult {
+            result,
+            page,
+            page_size,
+            has_next_page,
+            sort_column: req.sort_column.clone().filter(|s| !s.trim().is_empty()),
+            sort_dir: req.sort_dir,
+        })
+    }
+
+    async fn estimate_table_rows(
+        &self,
+        req: &EstimateTableRowsRequest,
+    ) -> AppResult<TableRowCountResult> {
+        let started = Instant::now();
+        let mut conn = self.get_conn().await?;
+        if !req.exact {
+            let est: Option<Row> = conn
+                .exec_first(
+                    "SELECT TABLE_ROWS FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? LIMIT 1",
+                    (&req.database, &req.table),
+                )
+                .await
+                .map_err(map_mysql_err)?;
+            if let Some(count) = est.as_ref().and_then(|r| row_str(r, 0)) {
+                return Ok(TableRowCountResult {
+                    count,
+                    exact: false,
+                    elapsed_ms: started.elapsed().as_millis() as u64,
                 });
             }
-
-            let columns: Vec<ColumnMeta> = raw_cols.iter().map(|(m, _)| m.clone()).collect();
-            let col_types: Vec<ColumnType> = raw_cols.iter().map(|(_, t)| *t).collect();
-            let mut rows: Vec<Vec<Option<String>>> = Vec::new();
-            let mut approx_bytes: usize = 0;
-            let mut truncated = false;
-
-            {
-                let mut stream = result
-                    .stream::<Row>()
-                    .await
-                    .map_err(map_mysql_err)?
-                    .ok_or_else(|| AppError::internal("Failed to open MySQL row stream"))?;
-
-                loop {
-                    let next_item = tokio::select! {
-                        item = stream.next() => item,
-                        _ = cancel_token.cancelled() => {
-                            return Err(AppError::new(ErrorCode::Cancelled, "Query cancelled"));
-                        }
-                    };
-                    let Some(row_res) = next_item else {
-                        break;
-                    };
-                    let row = row_res.map_err(map_mysql_err)?;
-                    if let Some(cap) = transformed.fetch_limit {
-                        if rows.len() >= cap {
-                            truncated = true;
-                            break;
-                        }
-                    }
-                    if rows.len() >= HARD_MAX_ROWS || approx_bytes >= HARD_MAX_BYTES {
-                        truncated = true;
-                        break;
-                    }
-                    let mut out_row = Vec::with_capacity(columns.len());
-                    for (i, col_meta) in columns.iter().enumerate() {
-                        let val = row.get::<Value, _>(i).unwrap_or(Value::NULL);
-                        let cell = value_to_option_string(val, col_meta, col_types[i]);
-                        if let Some(ref s) = cell {
-                            approx_bytes = approx_bytes.saturating_add(s.len());
-                        }
-                        out_row.push(cell);
-                    }
-                    rows.push(out_row);
-                }
-            }
-
-            let elapsed_ms = started.elapsed().as_millis() as u64;
-            let row_count = rows.len();
-
-            Ok(QueryResult {
-                query_id: req.query_id.clone(),
-                kind: QueryResultKind::Rows,
-                columns,
-                rows,
-                stats: QueryStats {
-                    elapsed_ms,
-                    row_count,
-                    affected_rows: None,
-                    bytes_read: None,
-                    rows_read: None,
-                    applied_limit: transformed.applied_limit,
-                    truncated,
-                },
-                executed_sql: transformed.sql.clone(),
-            })
-        }
-        .await;
-
-        {
-            let mut map = self.active_threads.write().await;
-            map.remove(&req.query_id);
-        }
-        thread_guard.disarm();
-
-        if matches!(&outcome, Err(e) if e.code == ErrorCode::Cancelled) {
-            self.kill_thread(thread_id).await;
-            let _ = conn.disconnect().await;
-        } else if outcome.is_err() {
-            // Avoid returning a mid-stream connection to the pool
-            let _ = conn.disconnect().await;
         }
 
-        outcome
+        let sql = format!(
+            "SELECT COUNT(*) FROM {}.{}",
+            escape_ident(&req.database),
+            escape_ident(&req.table),
+        );
+        let row: Option<Row> = conn.query_first(sql).await.map_err(map_mysql_err)?;
+        let count = row
+            .as_ref()
+            .and_then(|r| row_str(r, 0))
+            .unwrap_or_else(|| "0".to_string());
+        Ok(TableRowCountResult {
+            count,
+            exact: true,
+            elapsed_ms: started.elapsed().as_millis() as u64,
+        })
     }
 
     async fn cancel_query(&self, query_id: &str) -> AppResult<()> {

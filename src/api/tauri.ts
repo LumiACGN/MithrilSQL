@@ -1,9 +1,11 @@
 import { invoke } from '@tauri-apps/api/core';
 import type {
   AppError,
+  BrowseTableRequest,
   ConnectionConfig,
   ConnectionTestResult,
   DatabaseInfo,
+  EstimateTableRowsRequest,
   ExecuteQueryRequest,
   QueryHistoryEntry,
   QueryResult,
@@ -12,7 +14,9 @@ import type {
   ScriptBinding,
   ScriptNode,
   ScriptRoot,
+  TableBrowseResult,
   TableInfo,
+  TableRowCountResult,
   TableSchema,
 } from '@/types/ipc';
 import {
@@ -229,6 +233,63 @@ export async function apiExecuteQuery(req: ExecuteQueryRequest): Promise<QueryRe
         reject(err);
       });
     });
+  });
+}
+
+export async function apiBrowseTableData(req: BrowseTableRequest): Promise<TableBrowseResult> {
+  return callLive('browse_table_data', { req }, () => {
+    const delayMs = 110 + Math.floor(Math.random() * 90);
+    return new Promise<TableBrowseResult>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        pendingMockCancels.delete(req.queryId);
+        const orderClause = req.sortColumn
+          ? ` ORDER BY \`${req.sortColumn}\` ${(req.sortDir ?? 'asc').toUpperCase()}`
+          : '';
+        const offset = Math.max(0, req.page - 1) * req.pageSize;
+        const sql = `SELECT * FROM \`${req.database}\`.\`${req.table}\`${orderClause} LIMIT ${req.pageSize + 1} OFFSET ${offset}`;
+        const raw = createMockQueryResult(req.connectionId, req.queryId, req.pageSize, sql);
+        const hasNextPage = raw.rows.length >= req.pageSize && req.page < 3;
+        resolve({
+          result: {
+            ...raw,
+            stats: {
+              ...raw.stats,
+              appliedLimit: null,
+              truncated: false,
+            },
+          },
+          page: req.page,
+          pageSize: req.pageSize,
+          hasNextPage,
+          sortColumn: req.sortColumn,
+          sortDir: req.sortDir,
+        });
+      }, delayMs);
+
+      pendingMockCancels.set(req.queryId, () => {
+        clearTimeout(timer);
+        pendingMockCancels.delete(req.queryId);
+        const err: AppError = {
+          code: 'cancelled',
+          message: '查询已中止 (KILL QUERY)',
+          detail: null,
+        };
+        reject(err);
+      });
+    });
+  });
+}
+
+export async function apiEstimateTableRows(
+  req: EstimateTableRowsRequest,
+): Promise<TableRowCountResult> {
+  return callLive('estimate_table_rows', { req }, async () => {
+    await new Promise((r) => setTimeout(r, req.exact ? 220 : 60));
+    return {
+      count: req.exact ? '14820' : '14800',
+      exact: req.exact,
+      elapsedMs: req.exact ? 218 : 12,
+    };
   });
 }
 

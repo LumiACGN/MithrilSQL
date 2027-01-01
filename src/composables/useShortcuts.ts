@@ -66,8 +66,12 @@ export function useShortcuts() {
       const tab = workspace.activeQueryTab;
       if (tab) {
         e.preventDefault();
-        const stmt = extractStatementAtCursor(tab.sql, 0, 0) || tab.sql;
-        void workspace.executeQuery(tab.id, stmt);
+        if (tab.mode === 'tableBrowse') {
+          void workspace.refreshResult(tab.id);
+        } else {
+          const stmt = extractStatementAtCursor(tab.sql, 0, 0) || tab.sql;
+          void workspace.executeQuery(tab.id, stmt);
+        }
       }
       return;
     }

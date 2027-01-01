@@ -8,8 +8,9 @@ use tokio_util::sync::CancellationToken;
 
 use crate::error::AppResult;
 use crate::models::{
-    ConnectionTestResult, DatabaseInfo, ExecuteQueryRequest, QueryResult, SchemaCacheSnapshot,
-    TableInfo, TableSchema,
+    BrowseTableRequest, ConnectionTestResult, DatabaseInfo, EstimateTableRowsRequest,
+    ExecuteQueryRequest, QueryResult, SchemaCacheSnapshot, TableBrowseResult, TableInfo,
+    TableRowCountResult, TableSchema,
 };
 
 pub use clickhouse::ClickHouseEngine;
@@ -34,6 +35,15 @@ pub trait DatabaseEngine: Send + Sync {
         req: &ExecuteQueryRequest,
         cancel_token: CancellationToken,
     ) -> AppResult<QueryResult>;
+    async fn browse_table_data(
+        &self,
+        req: &BrowseTableRequest,
+        cancel_token: CancellationToken,
+    ) -> AppResult<TableBrowseResult>;
+    async fn estimate_table_rows(
+        &self,
+        req: &EstimateTableRowsRequest,
+    ) -> AppResult<TableRowCountResult>;
     async fn cancel_query(&self, query_id: &str) -> AppResult<()>;
     async fn disconnect(&self) -> AppResult<()>;
 }

@@ -1,9 +1,30 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useVirtualizer } from '@tanstack/vue-virtual';
-import { ArrowDown, ArrowUp, Braces, Copy, FileJson, Filter } from 'lucide-vue-next';
+import {
+  ArrowDown,
+  ArrowUp,
+  Braces,
+  Copy,
+  FileJson,
+  Filter,
+  ListFilter,
+  Table2,
+} from 'lucide-vue-next';
 import type { ColumnMeta, QueryResult } from '@/types/ipc';
-import { isNumericLogicalType, type SelectedCellRef } from '@/types/query';
+import {
+  isNumericLogicalType,
+  type CellSelectionRange,
+  type SelectedCellRef,
+} from '@/types/query';
+import {
+  formatSelectionAsJson,
+  formatSelectionAsMarkdown,
+  formatSelectionAsSqlIn,
+  formatSelectionAsTsv,
+  isCellInRange,
+  normalizeRange,
+} from '@/utils/gridSelection';
 import { copyToClipboard } from '@/utils/export';
 import { useUiStore } from '@/stores/ui';
 
@@ -17,16 +38,24 @@ const props = defineProps<{
   sortCol: number | null;
   sortDir: 'asc' | 'desc';
   selectedCell: SelectedCellRef | null;
+  selectionRange: CellSelectionRange | null;
 }>();
 
 const emit = defineEmits<{
   sort: [colIdx: number];
   selectCell: [cell: SelectedCellRef, openInspector: boolean];
+  'update:selectionRange': [range: CellSelectionRange | null];
 }>();
 
 const ui = useUiStore();
+const gridRootRef = ref<HTMLElement | null>(null);
 const scrollContainerRef = ref<HTMLElement | null>(null);
 const columnWidths = ref<number[]>([]);
+
+// Pointer drag state kept non-reactive for 60fps drag performance
+let isDraggingRange = false;
+let dragAnchorRow = 0;
+let dragAnchorCol = 0;
 
 // Context menu state
 const ctxMenu = ref<{
@@ -37,11 +66,15 @@ const ctxMenu = ref<{
   colIdx: number;
 }>({ open: false, x: 0, y: 0, displayRowIdx: 0, colIdx: 0 });
 
-function estimateInitialWidth(col: ColumnMeta, result: QueryResult): number {
+const normalizedSelection = computed(() =>
+  props.selectionRange ? normalizeRange(props.selectionRange) : null,
+);
+
+function estimateInitialWidth(col: ColumnMeta, colIdx: number, result: QueryResult): number {
   const sampleCount = Math.min(result.rows.length, 40);
   let maxChars = col.name.length + Math.min(col.rawType.length, 10) + 4;
   for (let i = 0; i < sampleCount; i++) {
-    const val = result.rows[i]?.[result.columns.indexOf(col)];
+    const val = result.rows[i]?.[colIdx];
     if (val !== null && val !== undefined) {
       maxChars = Math.max(maxChars, val.length);
     }
@@ -56,7 +89,7 @@ function estimateInitialWidth(col: ColumnMeta, result: QueryResult): number {
 watch(
   () => props.result,
   (res) => {
-    columnWidths.value = res.columns.map((c) => estimateInitialWidth(c, res));
+    columnWidths.value = res.columns.map((c, idx) => estimateInitialWidth(c, idx, res));
   },
   { immediate: true },
 );
@@ -85,7 +118,6 @@ const colVirtualizer = useVirtualizer(
   })),
 );
 
-// Re-measure columns whenever widths change via drag resize
 watch(
   columnWidths,
   () => {
@@ -98,7 +130,9 @@ const virtualRows = computed(() => rowVirtualizer.value.getVirtualItems());
 const virtualCols = computed(() => colVirtualizer.value.getVirtualItems());
 
 const totalHeight = computed(() => rowVirtualizer.value.getTotalSize());
-const totalWidth = computed(() => Math.max(colVirtualizer.value.getTotalSize(), INDEX_COL_WIDTH + totalColsWidth.value));
+const totalWidth = computed(() =>
+  Math.max(colVirtualizer.value.getTotalSize(), INDEX_COL_WIDTH + totalColsWidth.value),
+);
 
 function getCellValue(displayRowIdx: number, colIdx: number): string | null {
   const realRowIdx = props.rowIndices[displayRowIdx];
@@ -131,18 +165,40 @@ function shortRawType(rawType: string): string {
   const lower = rawType.toLowerCase();
   if (lower.startsWith('lowcardinality(')) return 'LC';
   if (lower.startsWith('nullable(')) {
-    const inner = rawType.slice(9, -1);
-    return shortRawType(inner);
+    return shortRawType(rawType.slice(9, -1));
   }
-  if (lower.startsWith('array(')) return 'Array';
-  if (lower.startsWith('tuple(')) return 'Tuple';
+  if (lower.startsWith('array(') || lower.endsWith('[]')) return 'Array';
+  if (lower.startsWith('tuple(') || lower.startsWith('struct(')) return 'Struct';
   if (lower.startsWith('decimal')) return 'Decimal';
   if (lower.startsWith('varchar')) return 'varchar';
   if (lower.startsWith('datetime64')) return 'DT64';
-  if (lower.startsWith('datetime')) return 'DT';
+  if (lower.startsWith('datetime') || lower.startsWith('timestamp')) return 'DT';
   if (lower.startsWith('bigint')) return 'BIGINT';
   if (lower.startsWith('tinyint')) return 'tiny';
   return rawType.length > 9 ? rawType.slice(0, 8) : rawType;
+}
+
+function cellBorderShadow(displayRowIdx: number, colIdx: number): string {
+  const norm = normalizedSelection.value;
+  const isActive =
+    props.selectedCell?.rowIdx === displayRowIdx && props.selectedCell?.colIdx === colIdx;
+  if (!norm) {
+    return isActive ? 'inset 0 0 0 1.5px var(--grid-cell-ring)' : 'none';
+  }
+  if (norm.cellCount === 1) {
+    return isActive || isCellInRange(displayRowIdx, colIdx, norm)
+      ? 'inset 0 0 0 1.5px var(--grid-cell-ring)'
+      : 'none';
+  }
+  if (!isCellInRange(displayRowIdx, colIdx, norm)) {
+    return 'none';
+  }
+  const shadows: string[] = [];
+  if (displayRowIdx === norm.minRow) shadows.push('inset 0 1px 0 var(--grid-cell-ring)');
+  if (displayRowIdx === norm.maxRow) shadows.push('inset 0 -1px 0 var(--grid-cell-ring)');
+  if (colIdx === norm.minCol) shadows.push('inset 1px 0 0 var(--grid-cell-ring)');
+  if (colIdx === norm.maxCol) shadows.push('inset -1px 0 0 var(--grid-cell-ring)');
+  return shadows.length > 0 ? shadows.join(', ') : 'none';
 }
 
 function startColumnResize(e: PointerEvent, colIdx: number) {
@@ -166,20 +222,84 @@ function startColumnResize(e: PointerEvent, colIdx: number) {
   window.addEventListener('pointerup', onUp);
 }
 
+/**
+ * O(1) auto-fit: samples ONLY currently visible viewport rows (up to 50).
+ */
 function autoFitColumn(colIdx: number) {
   const col = props.result.columns[colIdx];
   if (!col) return;
-  let maxChars = col.name.length + 6;
-  const maxSample = Math.min(props.rowIndices.length, 80);
-  for (let i = 0; i < maxSample; i++) {
-    const val = getCellValue(i, colIdx);
+  let maxChars = col.name.length + Math.min(col.rawType.length, 8) + 4;
+  const visible = virtualRows.value;
+  const count = Math.min(visible.length, 50);
+  for (let i = 0; i < count; i++) {
+    const vr = visible[i];
+    if (!vr) continue;
+    const val = getCellValue(vr.index, colIdx);
     if (val) maxChars = Math.max(maxChars, val.length);
   }
   columnWidths.value[colIdx] = Math.min(480, Math.max(76, Math.round(maxChars * 7.6 + 24)));
   colVirtualizer.value.measure();
 }
 
-function handleCellClick(displayRowIdx: number, colIdx: number) {
+function handleHeaderClick(e: MouseEvent, colIdx: number) {
+  if (props.rowIndices.length > 0) {
+    emit('update:selectionRange', {
+      anchorRow: 0,
+      anchorCol: colIdx,
+      focusRow: props.rowIndices.length - 1,
+      focusCol: colIdx,
+    });
+  }
+  // Alt+Click selects the whole column without triggering sort
+  if (e.altKey) return;
+  emit('sort', colIdx);
+}
+
+function handleCellPointerDown(e: PointerEvent, displayRowIdx: number, colIdx: number) {
+  if (e.button !== 0) return;
+  gridRootRef.value?.focus({ preventScroll: true });
+
+  if (e.shiftKey && props.selectionRange) {
+    emit('update:selectionRange', {
+      anchorRow: props.selectionRange.anchorRow,
+      anchorCol: props.selectionRange.anchorCol,
+      focusRow: displayRowIdx,
+      focusCol: colIdx,
+    });
+    return;
+  }
+
+  isDraggingRange = true;
+  dragAnchorRow = displayRowIdx;
+  dragAnchorCol = colIdx;
+  emit('update:selectionRange', {
+    anchorRow: displayRowIdx,
+    anchorCol: colIdx,
+    focusRow: displayRowIdx,
+    focusCol: colIdx,
+  });
+}
+
+function handleCellPointerEnter(displayRowIdx: number, colIdx: number) {
+  if (!isDraggingRange) return;
+  const prev = props.selectionRange;
+  if (prev && prev.focusRow === displayRowIdx && prev.focusCol === colIdx) return;
+  emit('update:selectionRange', {
+    anchorRow: dragAnchorRow,
+    anchorCol: dragAnchorCol,
+    focusRow: displayRowIdx,
+    focusCol: colIdx,
+  });
+}
+
+function handleCellClick(e: MouseEvent, displayRowIdx: number, colIdx: number) {
+  if (e.shiftKey) return;
+  const norm = normalizedSelection.value;
+  // Don't pop open inspector after finishing a multi-cell drag selection
+  if (norm && norm.cellCount > 1) {
+    emit('selectCell', { rowIdx: displayRowIdx, colIdx }, false);
+    return;
+  }
   const col = props.result.columns[colIdx];
   const val = getCellValue(displayRowIdx, colIdx);
   const shouldAutoInspect =
@@ -190,13 +310,47 @@ function handleCellClick(displayRowIdx: number, colIdx: number) {
   emit('selectCell', { rowIdx: displayRowIdx, colIdx }, shouldAutoInspect);
 }
 
+function stopDrag() {
+  isDraggingRange = false;
+}
+
+function getActiveRange(fallbackRow?: number, fallbackCol?: number): CellSelectionRange | null {
+  if (props.selectionRange) return props.selectionRange;
+  if (fallbackRow !== undefined && fallbackCol !== undefined) {
+    return {
+      anchorRow: fallbackRow,
+      anchorCol: fallbackCol,
+      focusRow: fallbackRow,
+      focusCol: fallbackCol,
+    };
+  }
+  if (props.selectedCell) {
+    return {
+      anchorRow: props.selectedCell.rowIdx,
+      anchorCol: props.selectedCell.colIdx,
+      focusRow: props.selectedCell.rowIdx,
+      focusCol: props.selectedCell.colIdx,
+    };
+  }
+  return null;
+}
+
 function openContextMenu(e: MouseEvent, displayRowIdx: number, colIdx: number) {
   e.preventDefault();
-  emit('selectCell', { rowIdx: displayRowIdx, colIdx }, false);
+  const norm = normalizedSelection.value;
+  if (!isCellInRange(displayRowIdx, colIdx, norm)) {
+    emit('selectCell', { rowIdx: displayRowIdx, colIdx }, false);
+    emit('update:selectionRange', {
+      anchorRow: displayRowIdx,
+      anchorCol: colIdx,
+      focusRow: displayRowIdx,
+      focusCol: colIdx,
+    });
+  }
   ctxMenu.value = {
     open: true,
-    x: Math.min(e.clientX, window.innerWidth - 210),
-    y: Math.min(e.clientY, window.innerHeight - 170),
+    x: Math.min(e.clientX, window.innerWidth - 224),
+    y: Math.min(e.clientY, window.innerHeight - 210),
     displayRowIdx,
     colIdx,
   };
@@ -206,41 +360,27 @@ function closeContextMenu() {
   if (ctxMenu.value.open) ctxMenu.value.open = false;
 }
 
-async function copyCtxCell() {
-  const val = getCellValue(ctxMenu.value.displayRowIdx, ctxMenu.value.colIdx);
-  await copyToClipboard(val === null ? 'NULL' : val);
-  ui.addToast('已复制单元格值', 'success', 1400);
-  closeContextMenu();
-}
-
-async function copyCtxRowJson() {
-  const realIdx = props.rowIndices[ctxMenu.value.displayRowIdx];
-  const row = realIdx !== undefined ? props.result.rows[realIdx] : undefined;
-  const obj: Record<string, string | null> = {};
-  if (row) {
-    props.result.columns.forEach((c, i) => {
-      obj[c.name] = row[i] ?? null;
-    });
+async function copyRange(format: 'tsv' | 'in' | 'json' | 'md') {
+  const range = getActiveRange(ctxMenu.value.displayRowIdx, ctxMenu.value.colIdx);
+  if (!range) return;
+  const norm = normalizeRange(range);
+  let text = '';
+  let toast = '';
+  if (format === 'tsv') {
+    text = formatSelectionAsTsv(props.result, props.rowIndices, range);
+    toast = norm.cellCount === 1 ? '已复制单元格值' : `已复制 ${norm.cellCount} 格为 TSV`;
+  } else if (format === 'in') {
+    text = formatSelectionAsSqlIn(props.result, props.rowIndices, range);
+    toast = `已复制去重 SQL IN (...)`;
+  } else if (format === 'json') {
+    text = formatSelectionAsJson(props.result, props.rowIndices, range);
+    toast = '已复制选区为 JSON';
+  } else {
+    text = formatSelectionAsMarkdown(props.result, props.rowIndices, range);
+    toast = '已复制选区为 Markdown 表格';
   }
-  await copyToClipboard(JSON.stringify(obj, null, 2));
-  ui.addToast('已复制整行为 JSON', 'success', 1500);
-  closeContextMenu();
-}
-
-async function copyCtxColAsIn() {
-  const col = props.result.columns[ctxMenu.value.colIdx];
-  if (!col) return;
-  const seen = new Set<string>();
-  const vals: string[] = [];
-  const limit = Math.min(props.rowIndices.length, 500);
-  for (let i = 0; i < limit; i++) {
-    const v = getCellValue(i, ctxMenu.value.colIdx);
-    if (v === null || seen.has(v)) continue;
-    seen.add(v);
-    vals.push(isNumericLogicalType(col.logicalType) ? v : `'${v.replace(/'/g, "''")}'`);
-  }
-  await copyToClipboard(`IN (${vals.join(', ')})`);
-  ui.addToast(`已复制 ${vals.length} 个去重值为 IN (...)`, 'success', 1600);
+  await copyToClipboard(text);
+  ui.addToast(toast, 'success', 1500);
   closeContextMenu();
 }
 
@@ -253,12 +393,34 @@ function inspectCtxCell() {
   closeContextMenu();
 }
 
-onMounted(() => document.addEventListener('click', closeContextMenu));
-onBeforeUnmount(() => document.removeEventListener('click', closeContextMenu));
+function handleKeyDown(e: KeyboardEvent) {
+  const mod = e.ctrlKey || e.metaKey;
+  if (mod && e.key.toLowerCase() === 'c') {
+    const activeSel = window.getSelection();
+    if (activeSel && activeSel.toString().length > 0) return;
+    if (!props.selectionRange && !props.selectedCell) return;
+    e.preventDefault();
+    void copyRange('tsv');
+  }
+}
+
+onMounted(() => {
+  document.addEventListener('click', closeContextMenu);
+  window.addEventListener('pointerup', stopDrag);
+});
+onBeforeUnmount(() => {
+  document.removeEventListener('click', closeContextMenu);
+  window.removeEventListener('pointerup', stopDrag);
+});
 </script>
 
 <template>
-  <div class="relative flex-1 min-w-0 min-h-0 overflow-hidden bg-[var(--bg-app)]">
+  <div
+    ref="gridRootRef"
+    tabindex="0"
+    class="relative flex-1 min-w-0 min-h-0 overflow-hidden bg-[var(--bg-app)] focus:outline-none"
+    @keydown="handleKeyDown"
+  >
     <div
       ref="scrollContainerRef"
       class="w-full h-full overflow-auto font-mono-code text-[12px]"
@@ -301,11 +463,16 @@ onBeforeUnmount(() => document.removeEventListener('click', closeContextMenu));
               left: `${vCol.start}px`,
               width: `${vCol.size}px`,
               borderRight: '1px solid var(--grid-col-divider)',
+              boxShadow:
+                sortCol === vCol.index ? 'inset 0 -1.5px 0 var(--accent)' : 'none',
             }"
-            :title="`${result.columns[vCol.index]?.name} : ${result.columns[vCol.index]?.rawType}`"
-            @click="emit('sort', vCol.index)"
+            :title="`${result.columns[vCol.index]?.name} : ${result.columns[vCol.index]?.rawType}（点击排序，Alt+点击仅选整列）`"
+            @click="handleHeaderClick($event, vCol.index)"
           >
-            <span class="truncate font-medium text-[var(--text-primary)]">
+            <span
+              class="truncate font-medium"
+              :class="sortCol === vCol.index ? 'text-[var(--accent)]' : 'text-[var(--text-primary)]'"
+            >
               {{ result.columns[vCol.index]?.name }}
             </span>
             <ArrowUp
@@ -324,9 +491,10 @@ onBeforeUnmount(() => document.removeEventListener('click', closeContextMenu));
               {{ shortRawType(result.columns[vCol.index]!.rawType) }}
             </span>
 
-            <!-- Column Resize Handle -->
+            <!-- Column Resize Handle (dblclick samples visible viewport rows only) -->
             <div
               class="absolute right-[-2px] top-0 bottom-0 w-[5px] cursor-col-resize z-10 hover:bg-[var(--accent)]/60"
+              title="拖拽调整列宽，双击按当前可见行自适应"
               @pointerdown="startColumnResize($event, vCol.index)"
               @dblclick.stop="autoFitColumn(vCol.index)"
               @click.stop
@@ -340,7 +508,7 @@ onBeforeUnmount(() => document.removeEventListener('click', closeContextMenu));
           class="sticky left-0 w-full py-12 flex flex-col items-center justify-center gap-1.5 text-[var(--text-muted)] text-[12px] font-sans"
         >
           <Filter class="w-4 h-4 opacity-60" />
-          <span>当前过滤条件下没有匹配的行</span>
+          <span>当前没有匹配的数据行</span>
         </div>
 
         <!-- Virtualized Rows -->
@@ -386,7 +554,7 @@ onBeforeUnmount(() => document.removeEventListener('click', closeContextMenu));
           <div
             v-for="vCol in virtualCols"
             :key="vCol.index"
-            class="absolute top-0 bottom-0 flex items-center px-2.5 overflow-hidden whitespace-nowrap text-ellipsis cursor-cell"
+            class="absolute top-0 bottom-0 flex items-center px-2.5 overflow-hidden whitespace-nowrap text-ellipsis cursor-cell select-none"
             :class="[
               result.columns[vCol.index] &&
               isNumericLogicalType(result.columns[vCol.index]!.logicalType)
@@ -397,16 +565,14 @@ onBeforeUnmount(() => document.removeEventListener('click', closeContextMenu));
               left: `${vCol.start}px`,
               width: `${vCol.size}px`,
               borderRight: '1px solid var(--grid-col-divider)',
-              boxShadow:
-                selectedCell?.rowIdx === vRow.index && selectedCell?.colIdx === vCol.index
-                  ? 'inset 0 0 0 1.5px var(--grid-cell-ring)'
-                  : 'none',
-              backgroundColor:
-                selectedCell?.rowIdx === vRow.index && selectedCell?.colIdx === vCol.index
-                  ? 'var(--bg-selected)'
-                  : 'transparent',
+              boxShadow: cellBorderShadow(vRow.index, vCol.index),
+              backgroundColor: isCellInRange(vRow.index, vCol.index, normalizedSelection)
+                ? 'var(--bg-selected)'
+                : 'transparent',
             }"
-            @click="handleCellClick(vRow.index, vCol.index)"
+            @pointerdown="handleCellPointerDown($event, vRow.index, vCol.index)"
+            @pointerenter="handleCellPointerEnter(vRow.index, vCol.index)"
+            @click="handleCellClick($event, vRow.index, vCol.index)"
             @dblclick="emit('selectCell', { rowIdx: vRow.index, colIdx: vCol.index }, true)"
             @contextmenu="openContextMenu($event, vRow.index, vCol.index)"
           >
@@ -445,10 +611,10 @@ onBeforeUnmount(() => document.removeEventListener('click', closeContextMenu));
       </div>
     </div>
 
-    <!-- Context Menu -->
+    <!-- Context Menu (Pure memory copy, zero backdrop-filter) -->
     <div
       v-if="ctxMenu.open"
-      class="fixed z-50 w-[196px] rounded-lg p-1 border text-[12px]"
+      class="fixed z-50 w-[212px] rounded-lg p-1 border text-[12px]"
       :style="{
         left: `${ctxMenu.x}px`,
         top: `${ctxMenu.y}px`,
@@ -460,12 +626,40 @@ onBeforeUnmount(() => document.removeEventListener('click', closeContextMenu));
     >
       <button
         type="button"
-        class="w-full px-2.5 py-1.5 rounded-md flex items-center gap-2 hover:bg-[var(--bg-hover)] text-[var(--text-primary)]"
-        @click="copyCtxCell"
+        class="w-full px-2.5 py-1.5 rounded-md flex items-center justify-between gap-2 hover:bg-[var(--bg-hover)] text-[var(--text-primary)]"
+        @click="copyRange('tsv')"
       >
-        <Copy class="w-3.5 h-3.5 text-[var(--text-muted)]" />
-        复制单元格值
+        <span class="flex items-center gap-2">
+          <Copy class="w-3.5 h-3.5 text-[var(--text-muted)]" />
+          {{ (normalizedSelection?.cellCount ?? 1) > 1 ? '复制选区 (TSV)' : '复制值' }}
+        </span>
+        <kbd class="text-[10px] font-mono-code text-[var(--text-muted)]">Ctrl+C</kbd>
       </button>
+      <button
+        type="button"
+        class="w-full px-2.5 py-1.5 rounded-md flex items-center gap-2 hover:bg-[var(--bg-hover)] text-[var(--text-primary)]"
+        @click="copyRange('in')"
+      >
+        <ListFilter class="w-3.5 h-3.5 text-[var(--text-muted)]" />
+        复制为 SQL IN (...)
+      </button>
+      <button
+        type="button"
+        class="w-full px-2.5 py-1.5 rounded-md flex items-center gap-2 hover:bg-[var(--bg-hover)] text-[var(--text-primary)]"
+        @click="copyRange('json')"
+      >
+        <FileJson class="w-3.5 h-3.5 text-[var(--text-muted)]" />
+        复制为 JSON
+      </button>
+      <button
+        type="button"
+        class="w-full px-2.5 py-1.5 rounded-md flex items-center gap-2 hover:bg-[var(--bg-hover)] text-[var(--text-primary)]"
+        @click="copyRange('md')"
+      >
+        <Table2 class="w-3.5 h-3.5 text-[var(--text-muted)]" />
+        复制为 Markdown 表格
+      </button>
+      <div class="my-1 h-[1px]" style="background-color: var(--border-subtle);"></div>
       <button
         type="button"
         class="w-full px-2.5 py-1.5 rounded-md flex items-center gap-2 hover:bg-[var(--bg-hover)] text-[var(--text-primary)]"
@@ -473,23 +667,6 @@ onBeforeUnmount(() => document.removeEventListener('click', closeContextMenu));
       >
         <Braces class="w-3.5 h-3.5 text-[var(--text-muted)]" />
         在检视面板查看
-      </button>
-      <div class="my-1 h-[1px]" style="background-color: var(--border-subtle);"></div>
-      <button
-        type="button"
-        class="w-full px-2.5 py-1.5 rounded-md flex items-center gap-2 hover:bg-[var(--bg-hover)] text-[var(--text-primary)]"
-        @click="copyCtxRowJson"
-      >
-        <FileJson class="w-3.5 h-3.5 text-[var(--text-muted)]" />
-        复制整行为 JSON
-      </button>
-      <button
-        type="button"
-        class="w-full px-2.5 py-1.5 rounded-md flex items-center gap-2 hover:bg-[var(--bg-hover)] text-[var(--text-primary)]"
-        @click="copyCtxColAsIn"
-      >
-        <Filter class="w-3.5 h-3.5 text-[var(--text-muted)]" />
-        复制本列为 IN (...)
       </button>
     </div>
   </div>

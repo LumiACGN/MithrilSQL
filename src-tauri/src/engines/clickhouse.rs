@@ -10,14 +10,15 @@ use serde::Deserialize;
 use serde_json::value::RawValue;
 use tokio_util::sync::CancellationToken;
 
-use crate::engines::limit::apply_default_limit;
+use crate::engines::limit::resolve_limit_policy;
 use crate::engines::DatabaseEngine;
 use crate::error::{AppError, AppResult, ErrorCode};
 use crate::models::{
-    CachedColumnSnapshot, CachedDatabaseSnapshot, CachedTableSnapshot, ColumnMeta, ColumnSchema,
-    ConnectionConfig, ConnectionTestResult, DatabaseInfo, ExecuteQueryRequest, IndexSchema,
-    LogicalType, QueryResult, QueryResultKind, QueryStats, SchemaCacheSnapshot, TableInfo,
-    TableSchema,
+    BrowseTableRequest, CachedColumnSnapshot, CachedDatabaseSnapshot, CachedTableSnapshot,
+    ColumnMeta, ColumnSchema, ConnectionConfig, ConnectionTestResult, DatabaseInfo,
+    EstimateTableRowsRequest, ExecuteQueryRequest, IndexSchema, LogicalType, QueryResult,
+    QueryResultKind, QueryStats, SchemaCacheSnapshot, TableBrowseResult, TableInfo,
+    TableRowCountResult, TableSchema,
 };
 
 pub struct ClickHouseEngine {
@@ -190,20 +191,25 @@ impl ClickHouseEngine {
         database: Option<&str>,
         query_id: Option<&str>,
         timeout: Option<Duration>,
+        max_result_rows: Option<u32>,
     ) -> AppResult<reqwest::Response> {
-        let mut params: Vec<(&str, &str)> = vec![
-            ("default_format", "JSONCompactEachRowWithNamesAndTypes"),
-            ("output_format_json_quote_64bit_integers", "1"),
-            ("enable_http_compression", "1"),
+        let mut params: Vec<(&str, String)> = vec![
+            ("default_format", "JSONCompactEachRowWithNamesAndTypes".to_string()),
+            ("output_format_json_quote_64bit_integers", "1".to_string()),
+            ("enable_http_compression", "1".to_string()),
         ];
         let target_db = database
             .filter(|s| !s.trim().is_empty())
             .or(self.default_database.as_deref());
         if let Some(db) = target_db {
-            params.push(("database", db));
+            params.push(("database", db.to_string()));
         }
         if let Some(qid) = query_id {
-            params.push(("query_id", qid));
+            params.push(("query_id", qid.to_string()));
+        }
+        if let Some(max_rows) = max_result_rows {
+            params.push(("max_result_rows", max_rows.to_string()));
+            params.push(("result_overflow_mode", "break".to_string()));
         }
 
         let mut req = self
@@ -254,7 +260,7 @@ impl ClickHouseEngine {
         database: Option<&str>,
     ) -> AppResult<(Vec<ColumnMeta>, Vec<Vec<Option<String>>>)> {
         let resp = self
-            .send_post(sql, database, None, Some(Duration::from_secs(15)))
+            .send_post(sql, database, None, Some(Duration::from_secs(15)), None)
             .await?;
         let text = resp.text().await.map_err(|e| {
             AppError::new(ErrorCode::Internal, format!("Failed reading ClickHouse body: {e}"))
@@ -292,6 +298,246 @@ impl ClickHouseEngine {
             rows.push(raw_cells.into_iter().map(raw_value_to_option_string).collect());
         }
         Ok((columns, rows))
+    }
+
+    async fn stream_query(
+        &self,
+        query_id: &str,
+        database: Option<&str>,
+        sql: &str,
+        applied_limit: Option<u32>,
+        fetch_limit: Option<usize>,
+        ch_max_result_rows: Option<u32>,
+        is_browse: bool,
+        cancel_token: CancellationToken,
+    ) -> AppResult<(QueryResult, bool, bool)> {
+        let started = Instant::now();
+
+        let resp = tokio::select! {
+            r = self.send_post(sql, database, Some(query_id), None, ch_max_result_rows) => r?,
+            _ = cancel_token.cancelled() => {
+                return Err(AppError::new(ErrorCode::Cancelled, "Query cancelled"));
+            }
+        };
+
+        let (rows_read, bytes_read, written_rows) = parse_summary_header(resp.headers());
+        let mut byte_stream = resp.bytes_stream();
+        let mut line_buf: Vec<u8> = Vec::with_capacity(4096);
+
+        let mut names: Option<Vec<String>> = None;
+        let mut columns: Option<Vec<ColumnMeta>> = None;
+        let mut rows: Vec<Vec<Option<String>>> = Vec::new();
+        let mut approx_bytes: usize = 0;
+        let mut hit_row_cap = false;
+        let mut hit_hard_cap = false;
+
+        let process_line = |line: &[u8],
+                            names: &mut Option<Vec<String>>,
+                            columns: &mut Option<Vec<ColumnMeta>>,
+                            rows: &mut Vec<Vec<Option<String>>>,
+                            approx_bytes: &mut usize,
+                            hit_row_cap: &mut bool,
+                            hit_hard_cap: &mut bool|
+         -> AppResult<bool> {
+            let trimmed = match std::str::from_utf8(line) {
+                Ok(s) => s.trim(),
+                Err(e) => {
+                    return Err(AppError::internal(format!("Invalid UTF-8 in ClickHouse row: {e}")))
+                }
+            };
+            if trimmed.is_empty() {
+                return Ok(false);
+            }
+            if names.is_none() {
+                let parsed: Vec<String> = serde_json::from_str(trimmed)
+                    .map_err(|e| AppError::internal(format!("ClickHouse header parse error: {e}")))?;
+                *names = Some(parsed);
+                return Ok(false);
+            }
+            if columns.is_none() {
+                let raw_types: Vec<String> = serde_json::from_str(trimmed)
+                    .map_err(|e| AppError::internal(format!("ClickHouse types parse error: {e}")))?;
+                let col_names = names.take().unwrap_or_default();
+                let meta: Vec<ColumnMeta> = col_names
+                    .into_iter()
+                    .zip(raw_types.into_iter())
+                    .map(|(name, raw_type)| {
+                        let (logical_type, nullable) = classify_clickhouse_type(&raw_type);
+                        ColumnMeta {
+                            name,
+                            raw_type,
+                            logical_type,
+                            nullable,
+                        }
+                    })
+                    .collect();
+                *names = Some(Vec::new()); // mark header complete
+                *columns = Some(meta);
+                return Ok(false);
+            }
+            if let Some(cap) = fetch_limit {
+                if rows.len() >= cap {
+                    *hit_row_cap = true;
+                    return Ok(true);
+                }
+            }
+            if rows.len() >= HARD_MAX_ROWS || *approx_bytes >= HARD_MAX_BYTES {
+                *hit_hard_cap = true;
+                return Ok(true);
+            }
+            let raw_cells: Vec<&RawValue> = serde_json::from_str(trimmed)
+                .map_err(|e| AppError::internal(format!("ClickHouse row parse error: {e}")))?;
+            let out_row: Vec<Option<String>> = raw_cells
+                .into_iter()
+                .map(|raw| {
+                    let cell = raw_value_to_option_string(raw);
+                    if let Some(ref s) = cell {
+                        *approx_bytes = approx_bytes.saturating_add(s.len());
+                    }
+                    cell
+                })
+                .collect();
+            rows.push(out_row);
+            Ok(false)
+        };
+
+        loop {
+            let chunk_opt = tokio::select! {
+                c = byte_stream.next() => c,
+                _ = cancel_token.cancelled() => {
+                    return Err(AppError::new(ErrorCode::Cancelled, "Query cancelled"));
+                }
+            };
+            let Some(chunk_res) = chunk_opt else {
+                break;
+            };
+            let chunk = chunk_res.map_err(|e| {
+                AppError::new(ErrorCode::Internal, format!("ClickHouse stream error: {e}"))
+            })?;
+            if line_buf.len().saturating_add(chunk.len()) > MAX_LINE_BYTES {
+                return Err(AppError::new(
+                    ErrorCode::Internal,
+                    format!(
+                        "ClickHouse response row exceeded safety limit ({} MiB)",
+                        MAX_LINE_BYTES / (1024 * 1024)
+                    ),
+                ));
+            }
+            line_buf.extend_from_slice(&chunk);
+
+            while let Some(pos) = line_buf.iter().position(|&b| b == b'\n') {
+                let line = line_buf[..pos].to_vec();
+                line_buf.drain(..=pos);
+                let stop = process_line(
+                    &line,
+                    &mut names,
+                    &mut columns,
+                    &mut rows,
+                    &mut approx_bytes,
+                    &mut hit_row_cap,
+                    &mut hit_hard_cap,
+                )?;
+                if stop {
+                    drop(byte_stream);
+                    if hit_hard_cap {
+                        let _ = self.cancel_query(query_id).await;
+                    }
+                    let elapsed_ms = started.elapsed().as_millis() as u64;
+                    let row_count = rows.len();
+                    let truncated = if is_browse {
+                        hit_hard_cap
+                    } else {
+                        hit_row_cap || hit_hard_cap
+                    };
+                    return Ok((
+                        QueryResult {
+                            query_id: query_id.to_string(),
+                            kind: QueryResultKind::Rows,
+                            columns: columns.unwrap_or_default(),
+                            rows,
+                            stats: QueryStats {
+                                elapsed_ms,
+                                row_count,
+                                affected_rows: None,
+                                bytes_read,
+                                rows_read,
+                                applied_limit,
+                                truncated,
+                            },
+                            executed_sql: sql.to_string(),
+                        },
+                        hit_row_cap,
+                        hit_hard_cap,
+                    ));
+                }
+            }
+        }
+
+        // Flush remaining trailing line without newline
+        if !line_buf.is_empty() {
+            let _ = process_line(
+                &line_buf,
+                &mut names,
+                &mut columns,
+                &mut rows,
+                &mut approx_bytes,
+                &mut hit_row_cap,
+                &mut hit_hard_cap,
+            )?;
+        }
+
+        let elapsed_ms = started.elapsed().as_millis() as u64;
+        let final_columns = columns.unwrap_or_default();
+
+        if final_columns.is_empty() {
+            return Ok((
+                QueryResult {
+                    query_id: query_id.to_string(),
+                    kind: QueryResultKind::Affected,
+                    columns: Vec::new(),
+                    rows: Vec::new(),
+                    stats: QueryStats {
+                        elapsed_ms,
+                        row_count: 0,
+                        affected_rows: written_rows,
+                        bytes_read,
+                        rows_read,
+                        applied_limit: None,
+                        truncated: false,
+                    },
+                    executed_sql: sql.to_string(),
+                },
+                false,
+                false,
+            ));
+        }
+
+        let row_count = rows.len();
+        let truncated = if is_browse {
+            hit_hard_cap
+        } else {
+            hit_row_cap || hit_hard_cap
+        };
+        Ok((
+            QueryResult {
+                query_id: query_id.to_string(),
+                kind: QueryResultKind::Rows,
+                columns: final_columns,
+                rows,
+                stats: QueryStats {
+                    elapsed_ms,
+                    row_count,
+                    affected_rows: None,
+                    bytes_read,
+                    rows_read,
+                    applied_limit,
+                    truncated,
+                },
+                executed_sql: sql.to_string(),
+            },
+            hit_row_cap,
+            hit_hard_cap,
+        ))
     }
 }
 
@@ -621,203 +867,123 @@ impl DatabaseEngine for ClickHouseEngine {
         req: &ExecuteQueryRequest,
         cancel_token: CancellationToken,
     ) -> AppResult<QueryResult> {
-        let transformed = apply_default_limit(&req.sql, req.limit);
-        let started = Instant::now();
-
-        let resp = tokio::select! {
-            r = self.send_post(&transformed.sql, req.database.as_deref(), Some(&req.query_id), None) => r?,
-            _ = cancel_token.cancelled() => {
-                return Err(AppError::new(ErrorCode::Cancelled, "Query cancelled"));
-            }
+        let policy = resolve_limit_policy(&req.sql, req.limit);
+        let ch_max_rows = if policy.is_read_query {
+            policy.applied_limit.map(|n| n.saturating_add(1))
+        } else {
+            None
         };
+        let (result, _, _) = self
+            .stream_query(
+                &req.query_id,
+                req.database.as_deref(),
+                &policy.sql,
+                policy.applied_limit,
+                policy.fetch_limit,
+                ch_max_rows,
+                false,
+                cancel_token,
+            )
+            .await?;
+        Ok(result)
+    }
 
-        let (rows_read, bytes_read, written_rows) = parse_summary_header(resp.headers());
-        let mut byte_stream = resp.bytes_stream();
-        let mut line_buf: Vec<u8> = Vec::with_capacity(4096);
+    async fn browse_table_data(
+        &self,
+        req: &BrowseTableRequest,
+        cancel_token: CancellationToken,
+    ) -> AppResult<TableBrowseResult> {
+        let page = req.page.max(1);
+        let page_size = req.page_size.clamp(1, 2000);
+        let offset = u64::from(page - 1) * u64::from(page_size);
+        let probe_limit = u64::from(page_size) + 1;
 
-        let mut names: Option<Vec<String>> = None;
-        let mut columns: Option<Vec<ColumnMeta>> = None;
-        let mut rows: Vec<Vec<Option<String>>> = Vec::new();
-        let mut approx_bytes: usize = 0;
-        let mut truncated = false;
-
-        let process_line = |line: &[u8],
-                            names: &mut Option<Vec<String>>,
-                            columns: &mut Option<Vec<ColumnMeta>>,
-                            rows: &mut Vec<Vec<Option<String>>>,
-                            approx_bytes: &mut usize,
-                            truncated: &mut bool|
-         -> AppResult<bool> {
-            let trimmed = match std::str::from_utf8(line) {
-                Ok(s) => s.trim(),
-                Err(e) => {
-                    return Err(AppError::internal(format!("Invalid UTF-8 in ClickHouse row: {e}")))
-                }
-            };
-            if trimmed.is_empty() {
-                return Ok(false);
-            }
-            if names.is_none() {
-                let parsed: Vec<String> = serde_json::from_str(trimmed)
-                    .map_err(|e| AppError::internal(format!("ClickHouse header parse error: {e}")))?;
-                *names = Some(parsed);
-                return Ok(false);
-            }
-            if columns.is_none() {
-                let raw_types: Vec<String> = serde_json::from_str(trimmed)
-                    .map_err(|e| AppError::internal(format!("ClickHouse types parse error: {e}")))?;
-                let col_names = names.take().unwrap_or_default();
-                let meta: Vec<ColumnMeta> = col_names
-                    .into_iter()
-                    .zip(raw_types.into_iter())
-                    .map(|(name, raw_type)| {
-                        let (logical_type, nullable) = classify_clickhouse_type(&raw_type);
-                        ColumnMeta {
-                            name,
-                            raw_type,
-                            logical_type,
-                            nullable,
-                        }
-                    })
-                    .collect();
-                *names = Some(Vec::new()); // mark header complete
-                *columns = Some(meta);
-                return Ok(false);
-            }
-            if let Some(cap) = transformed.fetch_limit {
-                if rows.len() >= cap {
-                    *truncated = true;
-                    return Ok(true);
-                }
-            }
-            if rows.len() >= HARD_MAX_ROWS || *approx_bytes >= HARD_MAX_BYTES {
-                *truncated = true;
-                return Ok(true);
-            }
-            let raw_cells: Vec<&RawValue> = serde_json::from_str(trimmed)
-                .map_err(|e| AppError::internal(format!("ClickHouse row parse error: {e}")))?;
-            let out_row: Vec<Option<String>> = raw_cells
-                .into_iter()
-                .map(|raw| {
-                    let cell = raw_value_to_option_string(raw);
-                    if let Some(ref s) = cell {
-                        *approx_bytes = approx_bytes.saturating_add(s.len());
-                    }
-                    cell
-                })
-                .collect();
-            rows.push(out_row);
-            Ok(false)
-        };
-
-        loop {
-            let chunk_opt = tokio::select! {
-                c = byte_stream.next() => c,
-                _ = cancel_token.cancelled() => {
-                    return Err(AppError::new(ErrorCode::Cancelled, "Query cancelled"));
-                }
-            };
-            let Some(chunk_res) = chunk_opt else {
-                break;
-            };
-            let chunk = chunk_res.map_err(|e| {
-                AppError::new(ErrorCode::Internal, format!("ClickHouse stream error: {e}"))
-            })?;
-            if line_buf.len().saturating_add(chunk.len()) > MAX_LINE_BYTES {
+        let order_clause = if let Some(col) = req.sort_column.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            let db_esc = escape_ch_str(&req.database);
+            let tb_esc = escape_ch_str(&req.table);
+            let col_esc = escape_ch_str(col);
+            let check_sql = format!(
+                "SELECT 1 FROM system.columns WHERE database = '{db_esc}' AND table = '{tb_esc}' AND name = '{col_esc}' LIMIT 1"
+            );
+            let (_, check_rows) = self.query_compact_all(&check_sql, None).await?;
+            if check_rows.is_empty() {
                 return Err(AppError::new(
-                    ErrorCode::Internal,
-                    format!(
-                        "ClickHouse response row exceeded safety limit ({} MiB)",
-                        MAX_LINE_BYTES / (1024 * 1024)
-                    ),
+                    ErrorCode::SqlError,
+                    format!("Column '{col}' does not exist in table '{}'.'{}'", req.database, req.table),
                 ));
             }
-            line_buf.extend_from_slice(&chunk);
+            let dir = req.sort_dir.map(|d| d.as_sql()).unwrap_or("ASC");
+            format!(" ORDER BY {} {dir}", escape_ident(col))
+        } else {
+            String::new()
+        };
 
-            while let Some(pos) = line_buf.iter().position(|&b| b == b'\n') {
-                let line = line_buf[..pos].to_vec();
-                line_buf.drain(..=pos);
-                let stop = process_line(
-                    &line,
-                    &mut names,
-                    &mut columns,
-                    &mut rows,
-                    &mut approx_bytes,
-                    &mut truncated,
-                )?;
-                if stop {
-                    let elapsed_ms = started.elapsed().as_millis() as u64;
-                    let row_count = rows.len();
-                    return Ok(QueryResult {
-                        query_id: req.query_id.clone(),
-                        kind: QueryResultKind::Rows,
-                        columns: columns.unwrap_or_default(),
-                        rows,
-                        stats: QueryStats {
-                            elapsed_ms,
-                            row_count,
-                            affected_rows: None,
-                            bytes_read,
-                            rows_read,
-                            applied_limit: transformed.applied_limit,
-                            truncated: true,
-                        },
-                        executed_sql: transformed.sql.clone(),
+        let sql = format!(
+            "SELECT * FROM {}.{}{order_clause} LIMIT {probe_limit} OFFSET {offset}",
+            escape_ident(&req.database),
+            escape_ident(&req.table),
+        );
+
+        let (result, has_next_page, _) = self
+            .stream_query(
+                &req.query_id,
+                Some(&req.database),
+                &sql,
+                None,
+                Some(page_size as usize),
+                None,
+                true,
+                cancel_token,
+            )
+            .await?;
+
+        Ok(TableBrowseResult {
+            result,
+            page,
+            page_size,
+            has_next_page,
+            sort_column: req.sort_column.clone().filter(|s| !s.trim().is_empty()),
+            sort_dir: req.sort_dir,
+        })
+    }
+
+    async fn estimate_table_rows(
+        &self,
+        req: &EstimateTableRowsRequest,
+    ) -> AppResult<TableRowCountResult> {
+        let started = Instant::now();
+        if !req.exact {
+            let db_esc = escape_ch_str(&req.database);
+            let tb_esc = escape_ch_str(&req.table);
+            let sql = format!(
+                "SELECT total_rows FROM system.tables WHERE database = '{db_esc}' AND name = '{tb_esc}' LIMIT 1"
+            );
+            if let Ok((_, rows)) = self.query_compact_all(&sql, None).await {
+                if let Some(count) = rows.first().and_then(|r| r.first()).and_then(|v| v.clone()) {
+                    return Ok(TableRowCountResult {
+                        count,
+                        exact: false,
+                        elapsed_ms: started.elapsed().as_millis() as u64,
                     });
                 }
             }
         }
 
-        // Flush remaining trailing line without newline
-        if !line_buf.is_empty() {
-            let _ = process_line(
-                &line_buf,
-                &mut names,
-                &mut columns,
-                &mut rows,
-                &mut approx_bytes,
-                &mut truncated,
-            )?;
-        }
-
-        let elapsed_ms = started.elapsed().as_millis() as u64;
-        let final_columns = columns.unwrap_or_default();
-
-        if final_columns.is_empty() {
-            return Ok(QueryResult {
-                query_id: req.query_id.clone(),
-                kind: QueryResultKind::Affected,
-                columns: Vec::new(),
-                rows: Vec::new(),
-                stats: QueryStats {
-                    elapsed_ms,
-                    row_count: 0,
-                    affected_rows: written_rows,
-                    bytes_read,
-                    rows_read,
-                    applied_limit: None,
-                    truncated: false,
-                },
-                executed_sql: transformed.sql.clone(),
-            });
-        }
-
-        let row_count = rows.len();
-        Ok(QueryResult {
-            query_id: req.query_id.clone(),
-            kind: QueryResultKind::Rows,
-            columns: final_columns,
-            rows,
-            stats: QueryStats {
-                elapsed_ms,
-                row_count,
-                affected_rows: None,
-                bytes_read,
-                rows_read,
-                applied_limit: transformed.applied_limit,
-                truncated,
-            },
-            executed_sql: transformed.sql.clone(),
+        let sql = format!(
+            "SELECT count() FROM {}.{}",
+            escape_ident(&req.database),
+            escape_ident(&req.table),
+        );
+        let (_, rows) = self.query_compact_all(&sql, Some(&req.database)).await?;
+        let count = rows
+            .first()
+            .and_then(|r| r.first())
+            .and_then(|v| v.clone())
+            .unwrap_or_else(|| "0".to_string());
+        Ok(TableRowCountResult {
+            count,
+            exact: true,
+            elapsed_ms: started.elapsed().as_millis() as u64,
         })
     }
 
@@ -828,7 +994,7 @@ impl DatabaseEngine for ClickHouseEngine {
         let escaped = escape_ch_str(query_id);
         let sql = format!("KILL QUERY WHERE query_id = '{escaped}' ASYNC");
         let _ = self
-            .send_post(&sql, None, None, Some(Duration::from_secs(5)))
+            .send_post(&sql, None, None, Some(Duration::from_secs(5)), None)
             .await;
         Ok(())
     }

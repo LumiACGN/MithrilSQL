@@ -139,7 +139,13 @@ onBeforeUnmount(() => {
         <!-- Query Tab Workspace -->
         <template v-if="activeQueryTab">
           <QueryToolbar
-            @run="sqlEditorRef?.triggerRun()"
+            @run="
+              activeQueryTab.mode === 'tableBrowse'
+                ? workspace.refreshResult(activeQueryTab.id)
+                : activeQueryTab.resultMaximized
+                  ? workspace.refreshResult(activeQueryTab.id)
+                  : sqlEditorRef?.triggerRun()
+            "
             @format="formatActiveSql"
           />
 
@@ -154,38 +160,40 @@ onBeforeUnmount(() => {
               style="background: var(--prism-gradient);"
             ></div>
 
-            <!-- CodeMirror 6 Editor Pane -->
-            <div
-              class="shrink-0 min-h-[110px] overflow-hidden relative"
-              :style="{ height: `${ui.editorHeightPx}px` }"
-            >
-              <SqlEditor
-                ref="sqlEditorRef"
-                :tab-id="activeQueryTab.id"
-                :model-value="activeQueryTab.sql"
-                :connection-id="activeQueryTab.connectionId"
-                :database="activeQueryTab.database"
-                :engine="activeConn?.engine ?? 'mysql'"
-                :theme="ui.theme"
-                @update:model-value="workspace.updateTabSql(activeQueryTab.id, $event)"
-                @execute="workspace.executeQuery(activeQueryTab.id, $event)"
-                @cursor-change="
-                  (pos) => {
-                    if (activeQueryTab) {
-                      activeQueryTab.cursorLine = pos.line;
-                      activeQueryTab.cursorCol = pos.col;
+            <!-- CodeMirror 6 Editor Pane (hidden in tableBrowse or resultMaximized modes) -->
+            <template v-if="activeQueryTab.mode !== 'tableBrowse' && !activeQueryTab.resultMaximized">
+              <div
+                class="shrink-0 min-h-[110px] overflow-hidden relative"
+                :style="{ height: `${ui.editorHeightPx}px` }"
+              >
+                <SqlEditor
+                  ref="sqlEditorRef"
+                  :tab-id="activeQueryTab.id"
+                  :model-value="activeQueryTab.sql"
+                  :connection-id="activeQueryTab.connectionId"
+                  :database="activeQueryTab.database"
+                  :engine="activeConn?.engine ?? 'mysql'"
+                  :theme="ui.theme"
+                  @update:model-value="workspace.updateTabSql(activeQueryTab.id, $event)"
+                  @execute="workspace.executeQuery(activeQueryTab.id, $event)"
+                  @cursor-change="
+                    (pos) => {
+                      if (activeQueryTab) {
+                        activeQueryTab.cursorLine = pos.line;
+                        activeQueryTab.cursorCol = pos.col;
+                      }
                     }
-                  }
-                "
-              />
-            </div>
+                  "
+                />
+              </div>
 
-            <!-- Vertical Splitter -->
-            <div
-              class="splitter-y"
-              :class="{ 'is-dragging': editorSplit.isDragging.value }"
-              @pointerdown="editorSplit.startDrag($event, ui.editorHeightPx)"
-            ></div>
+              <!-- Vertical Splitter -->
+              <div
+                class="splitter-y"
+                :class="{ 'is-dragging': editorSplit.isDragging.value }"
+                @pointerdown="editorSplit.startDrag($event, ui.editorHeightPx)"
+              ></div>
+            </template>
 
             <!-- Bottom Result Pane (Bidirectional Virtual Grid + Cell Inspector) -->
             <ResultPane />

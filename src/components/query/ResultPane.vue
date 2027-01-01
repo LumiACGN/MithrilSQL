@@ -1,7 +1,21 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import { AlertTriangle, CheckCircle2, ChevronDown, Download, Filter, X } from 'lucide-vue-next';
-import { isNumericLogicalType, type SelectedCellRef } from '@/types/query';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ChevronDown,
+  Code2,
+  Download,
+  Filter,
+  Loader2,
+  Maximize2,
+  Minimize2,
+  RefreshCw,
+  X,
+} from 'lucide-vue-next';
+import type { CellSelectionRange, LimitOption, PageSizeOption, SelectedCellRef } from '@/types/query';
+import { computeSelectionStats } from '@/utils/gridSelection';
+import { buildDisplayRowIndices } from '@/utils/gridSort';
 import {
   downloadTextFile,
   formatResultAsCsv,
@@ -12,6 +26,7 @@ import { useUiStore } from '@/stores/ui';
 import { useWorkspaceStore } from '@/stores/workspace';
 import VirtualDataGrid from './VirtualDataGrid.vue';
 import CellInspector from './CellInspector.vue';
+import ResultPaginationBar from './ResultPaginationBar.vue';
 
 const ui = useUiStore();
 const workspace = useWorkspaceStore();
@@ -22,68 +37,54 @@ const quickSchema = computed(() => workspace.activeQuickSchema);
 
 const exportOpen = ref(false);
 const exportMenuRef = ref<HTMLElement | null>(null);
+const limitMenuOpen = ref(false);
+const limitMenuRef = ref<HTMLElement | null>(null);
+const selectionRange = ref<CellSelectionRange | null>(null);
+
+// Reset selection range whenever result slice or active tab changes
+watch([result, () => tab.value?.id], () => {
+  selectionRange.value = null;
+});
 
 /**
  * Filter & sort over row indices only — the underlying frozen `QueryResult.rows`
  * matrix is NEVER cloned or wrapped in Vue reactivity!
+ * In `tableBrowse` mode, sorting is server-side so we preserve backend order.
  */
-const displayRowIndices = computed<number[]>(() => {
+const displayRowIndices = computed<readonly number[]>(() => {
   const res = result.value;
   const qTab = tab.value;
   if (!res || !qTab) return [];
+  const localSortCol = qTab.mode === 'sql' ? qTab.sortCol : null;
+  return buildDisplayRowIndices(res, qTab.gridFilter, localSortCol, qTab.sortDir);
+});
 
-  const filter = qTab.gridFilter.trim().toLowerCase();
-  const indices: number[] = [];
-
-  for (let r = 0; r < res.rows.length; r++) {
-    if (!filter) {
-      indices.push(r);
-      continue;
-    }
-    const row = res.rows[r];
-    if (!row) continue;
-    let hit = false;
-    for (let c = 0; c < row.length; c++) {
-      const cell = row[c];
-      if (cell !== null && cell !== undefined && cell.toLowerCase().includes(filter)) {
-        hit = true;
-        break;
-      }
-    }
-    if (hit) indices.push(r);
+const effectiveSortCol = computed<number | null>(() => {
+  const qTab = tab.value;
+  const res = result.value;
+  if (!qTab || !res) return null;
+  if (qTab.mode === 'tableBrowse') {
+    const colName = qTab.browseState?.sortColumn;
+    if (!colName) return null;
+    const idx = res.columns.findIndex((c) => c.name === colName);
+    return idx >= 0 ? idx : null;
   }
+  return qTab.sortCol;
+});
 
-  const sortColIdx = qTab.sortCol;
-  if (sortColIdx !== null) {
-    const colMeta = res.columns[sortColIdx];
-    const dir = qTab.sortDir === 'asc' ? 1 : -1;
-    const isNum = colMeta ? isNumericLogicalType(colMeta.logicalType) : false;
-
-    indices.sort((aIdx, bIdx) => {
-      const va = res.rows[aIdx]?.[sortColIdx] ?? null;
-      const vb = res.rows[bIdx]?.[sortColIdx] ?? null;
-      if (va === null && vb === null) return 0;
-      if (va === null) return 1;
-      if (vb === null) return -1;
-
-      if (isNum) {
-        // BigInt-safe comparison for 64-bit integers; fallback to Number for decimals/floats
-        if (/^-?\d+$/.test(va) && /^-?\d+$/.test(vb)) {
-          const ba = BigInt(va);
-          const bb = BigInt(vb);
-          return ba < bb ? -dir : ba > bb ? dir : 0;
-        }
-        const na = Number(va);
-        const nb = Number(vb);
-        if (!Number.isNaN(na) && !Number.isNaN(nb)) {
-          return (na - nb) * dir;
-        }
-      }
-      return va.localeCompare(vb) * dir;
-    });
+const effectiveSortDir = computed<'asc' | 'desc'>(() => {
+  const qTab = tab.value;
+  if (!qTab) return 'asc';
+  if (qTab.mode === 'tableBrowse') {
+    return qTab.browseState?.sortDir ?? 'asc';
   }
+  return qTab.sortDir;
+});
 
-  return indices;
+const selectionStats = computed(() => {
+  const res = result.value;
+  if (!res || !selectionRange.value) return null;
+  return computeSelectionStats(res, displayRowIndices.value, selectionRange.value);
 });
 
 const inspectedCellData = computed(() => {
@@ -99,7 +100,32 @@ const inspectedCellData = computed(() => {
 
 function onSort(colIdx: number) {
   const qTab = tab.value;
-  if (!qTab) return;
+  const res = result.value;
+  if (!qTab || !res) return;
+
+  if (qTab.mode === 'tableBrowse' && qTab.browseState) {
+    const col = res.columns[colIdx];
+    if (!col) return;
+    const bs = qTab.browseState;
+    let nextCol: string | null = col.name;
+    let nextDir: 'asc' | 'desc' | null = 'asc';
+    if (bs.sortColumn === col.name) {
+      if (bs.sortDir === 'asc') {
+        nextDir = 'desc';
+      } else {
+        nextCol = null;
+        nextDir = null;
+      }
+    }
+    void workspace.browseTableData(qTab.id, {
+      page: 1,
+      sortColumn: nextCol,
+      sortDir: nextDir,
+    });
+    return;
+  }
+
+  // Free SQL: 0ms local memory 3-state sort
   if (qTab.sortCol === colIdx) {
     if (qTab.sortDir === 'asc') qTab.sortDir = 'desc';
     else {
@@ -117,6 +143,22 @@ function onSelectCell(cell: SelectedCellRef, openInspector: boolean) {
   if (!qTab) return;
   qTab.selectedCell = cell;
   if (openInspector) qTab.inspectorOpen = true;
+}
+
+function rerunWithNewLimit(newLimit: LimitOption) {
+  limitMenuOpen.value = false;
+  if (!tab.value) return;
+  void workspace.rerunSnapshotWithLimit(tab.value.id, newLimit);
+}
+
+function onChangePage(page: number) {
+  if (!tab.value) return;
+  void workspace.browseTableData(tab.value.id, { page });
+}
+
+function onChangePageSize(pageSize: PageSizeOption) {
+  if (!tab.value) return;
+  void workspace.browseTableData(tab.value.id, { page: 1, pageSize });
 }
 
 function handleExport(format: 'csv' | 'json' | 'sql') {
@@ -138,6 +180,9 @@ function handleExport(format: 'csv' | 'json' | 'sql') {
 function handleOutside(e: MouseEvent) {
   if (exportOpen.value && exportMenuRef.value && !exportMenuRef.value.contains(e.target as Node)) {
     exportOpen.value = false;
+  }
+  if (limitMenuOpen.value && limitMenuRef.value && !limitMenuRef.value.contains(e.target as Node)) {
+    limitMenuOpen.value = false;
   }
 }
 
@@ -199,21 +244,98 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', handleOutside));
           <span>表结构快览</span>
         </button>
 
-        <!-- Truncation Warning Pill -->
+        <!-- Snapshot Refresh Button (never touches unfinished editor drafts) -->
         <button
-          v-if="result?.stats.truncated && result.stats.appliedLimit !== null"
           type="button"
-          class="hidden xl:inline-flex items-center gap-1 ml-2 h-[22px] px-2 rounded-full text-[10.5px] font-medium transition-colors shrink-0 hover:opacity-90"
-          style="color: var(--env-bi); background-color: var(--env-bi-soft);"
-          title="点击切换至 LIMIT 1000 并重新运行"
-          @click="workspace.setTabLimit(tab.id, 1000, true)"
+          :disabled="!tab.isRunning && !tab.lastExecutedSnapshot && tab.mode !== 'tableBrowse'"
+          class="ml-1 h-[22px] w-[22px] rounded-md border flex items-center justify-center transition-colors shrink-0 hover:bg-[var(--bg-hover)] hover:border-[var(--border-strong)] disabled:opacity-35"
+          :style="
+            tab.isRunning
+              ? { borderColor: 'var(--env-prod)', color: 'var(--env-prod)', backgroundColor: 'var(--env-prod-soft)' }
+              : { borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)', backgroundColor: 'var(--bg-elevated)' }
+          "
+          :title="
+            tab.isRunning
+              ? '点击中止当前查询 (KILL QUERY)'
+              : tab.mode === 'tableBrowse'
+                ? '刷新当前页数据'
+                : '重新执行上次快照（不影响上方编辑草稿）'
+          "
+          @click="workspace.refreshResult(tab.id)"
         >
-          <AlertTriangle class="w-3 h-3" />
-          已保护截断至 {{ result.stats.appliedLimit }} 行 · 切至 1000
+          <Loader2 v-if="tab.isRunning" class="w-3 h-3 animate-spin" />
+          <RefreshCw v-else class="w-3 h-3" :stroke-width="2" />
         </button>
+
+        <!-- Table Browse Badge & Convert to Free SQL -->
+        <template v-if="tab.mode === 'tableBrowse' && tab.browseState">
+          <span
+            class="hidden md:inline-flex items-center ml-1 h-[20px] px-2 rounded-full text-[10px] font-mono-code shrink-0 border"
+            style="background-color: var(--accent-soft); border-color: var(--border-subtle); color: var(--accent);"
+          >
+            {{ tab.browseState.database }}.{{ tab.browseState.table }}
+          </span>
+          <button
+            type="button"
+            class="h-[22px] px-2 rounded-md border flex items-center gap-1 text-[10.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] shrink-0"
+            style="background-color: var(--bg-elevated); border-color: var(--border-subtle);"
+            title="切换为自由 SQL 编辑模式"
+            @click="workspace.convertBrowseTabToSql(tab.id)"
+          >
+            <Code2 class="w-3 h-3" />
+            <span class="hidden sm:inline">转为 SQL</span>
+          </button>
+        </template>
+
+        <!-- Truncation Warning Pill with Limit Switcher Popover (Free SQL Mode) -->
+        <div
+          v-else-if="result?.stats.truncated"
+          ref="limitMenuRef"
+          class="relative ml-1.5 shrink-0"
+        >
+          <button
+            type="button"
+            class="inline-flex items-center gap-1 h-[22px] px-2 rounded-full text-[10.5px] font-medium transition-opacity hover:opacity-90 border"
+            style="color: var(--env-bi); background-color: var(--env-bi-soft); border-color: var(--border-subtle);"
+            title="点击切换更高行数限制并重跑当前快照"
+            @click="limitMenuOpen = !limitMenuOpen"
+          >
+            <AlertTriangle class="w-3 h-3 shrink-0" />
+            <span>{{ result.stats.rowCount }}+ 行 · 已安全截断</span>
+            <ChevronDown class="w-2.5 h-2.5 opacity-80" />
+          </button>
+          <div
+            v-if="limitMenuOpen"
+            class="absolute left-0 top-[26px] z-40 w-[164px] rounded-lg p-1 border text-[11.5px]"
+            style="background-color: var(--bg-surface); border-color: var(--border-strong); box-shadow: var(--shadow-popover);"
+          >
+            <button
+              type="button"
+              class="w-full text-left px-2.5 py-1.5 rounded-md hover:bg-[var(--bg-hover)] text-[var(--text-primary)]"
+              @click="rerunWithNewLimit(1000)"
+            >
+              切换 LIMIT 1000 并重跑
+            </button>
+            <button
+              type="button"
+              class="w-full text-left px-2.5 py-1.5 rounded-md hover:bg-[var(--bg-hover)] text-[var(--text-primary)]"
+              @click="rerunWithNewLimit(null)"
+            >
+              切换无限制并重跑
+            </button>
+          </div>
+        </div>
+
+        <!-- Local Sort Disclaimer on Truncated Free-SQL Result -->
+        <span
+          v-if="tab.mode === 'sql' && tab.sortCol !== null && result?.stats.truncated"
+          class="hidden xl:inline text-[10.5px] text-[var(--text-muted)] ml-1.5 truncate"
+        >
+          本地排序（仅当前已加载的 {{ result.rows.length }} 行）
+        </span>
       </div>
 
-      <!-- Inline Filter + Export -->
+      <!-- Inline Filter + Export + Maximize/Restore -->
       <div class="flex items-center gap-1.5 shrink-0">
         <div class="relative">
           <Filter class="w-3 h-3 absolute left-2 top-1/2 -translate-y-1/2 text-[var(--text-muted)] pointer-events-none" />
@@ -221,7 +343,7 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', handleOutside));
             v-model="tab.gridFilter"
             type="text"
             placeholder="过滤当前结果..."
-            class="h-[23px] w-[140px] md:w-[200px] pl-6 pr-5 rounded-md border text-[11.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
+            class="h-[23px] w-[124px] md:w-[190px] pl-6 pr-5 rounded-md border text-[11.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
             style="background-color: var(--bg-elevated); border-color: var(--border-subtle);"
           />
           <button
@@ -274,6 +396,19 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', handleOutside));
             </button>
           </div>
         </div>
+
+        <!-- Maximize / Restore Result Area (hidden when already permanently hidden in tableBrowse) -->
+        <button
+          v-if="tab.mode === 'sql'"
+          type="button"
+          class="h-[23px] w-[23px] rounded-md border flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)]"
+          style="background-color: var(--bg-elevated); border-color: var(--border-subtle);"
+          :title="tab.resultMaximized ? '还原 SQL 编辑器分屏' : '最大化结果集区域'"
+          @click="workspace.toggleResultMaximized(tab.id)"
+        >
+          <Minimize2 v-if="tab.resultMaximized" class="w-3 h-3" />
+          <Maximize2 v-else class="w-3 h-3" />
+        </button>
       </div>
     </div>
 
@@ -299,16 +434,33 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', handleOutside));
           >{{ result.executedSql }}</pre>
         </div>
 
-        <VirtualDataGrid
+        <div
           v-else-if="result"
-          :result="result"
-          :row-indices="displayRowIndices"
-          :sort-col="tab.sortCol"
-          :sort-dir="tab.sortDir"
-          :selected-cell="tab.selectedCell"
-          @sort="onSort"
-          @select-cell="onSelectCell"
-        />
+          class="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden"
+        >
+          <VirtualDataGrid
+            :result="result"
+            :row-indices="displayRowIndices"
+            :sort-col="effectiveSortCol"
+            :sort-dir="effectiveSortDir"
+            :selected-cell="tab.selectedCell"
+            :selection-range="selectionRange"
+            @sort="onSort"
+            @select-cell="onSelectCell"
+            @update:selection-range="selectionRange = $event"
+          />
+
+          <ResultPaginationBar
+            v-if="tab.mode === 'tableBrowse' || selectionStats !== null"
+            :browse-state="tab.mode === 'tableBrowse' ? tab.browseState : null"
+            :is-running="tab.isRunning"
+            :selection-stats="selectionStats"
+            @change-page="onChangePage"
+            @change-page-size="onChangePageSize"
+            @estimate-rows="workspace.estimateBrowseRows(tab.id, $event)"
+          />
+        </div>
+
         <div
           v-else
           class="flex-1 flex flex-col items-center justify-center p-4"
@@ -324,7 +476,15 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', handleOutside));
                   v-if="ui.decorEnabled && ui.theme !== 'dark'"
                   style="color: var(--accent);"
                 >✦</span>
-                <span>{{ ui.decorEnabled && ui.theme !== 'dark' ? 'Ready to Cast · 等待执行 SQL' : '就绪 · 等待执行 SQL' }}</span>
+                <span>
+                  {{
+                    tab.mode === 'tableBrowse' && tab.isRunning
+                      ? '正在加载分页数据...'
+                      : ui.decorEnabled && ui.theme !== 'dark'
+                        ? 'Ready to Cast · 等待执行 SQL'
+                        : '就绪 · 等待执行 SQL'
+                  }}
+                </span>
               </span>
               <span class="text-[10px] font-mono-code text-[var(--text-muted)]">SQL</span>
             </div>

@@ -79,6 +79,41 @@ export interface ExecuteQueryRequest {
   limit: number | null;
 }
 
+export type SortDirection = 'asc' | 'desc';
+
+export interface BrowseTableRequest {
+  queryId: string;
+  connectionId: string;
+  database: string;
+  table: string;
+  page: number;
+  pageSize: number;
+  sortColumn: string | null;
+  sortDir: SortDirection | null;
+}
+
+export interface TableBrowseResult {
+  readonly result: QueryResult;
+  readonly page: number;
+  readonly pageSize: number;
+  readonly hasNextPage: boolean;
+  readonly sortColumn: string | null;
+  readonly sortDir: SortDirection | null;
+}
+
+export interface EstimateTableRowsRequest {
+  connectionId: string;
+  database: string;
+  table: string;
+  exact: boolean;
+}
+
+export interface TableRowCountResult {
+  readonly count: string;
+  readonly exact: boolean;
+  readonly elapsedMs: number;
+}
+
 export type LogicalType =
   | 'integer'
   | 'unsigned'

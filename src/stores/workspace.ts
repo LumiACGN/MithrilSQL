@@ -1,11 +1,19 @@
 import { defineStore } from 'pinia';
 import { computed, ref, shallowRef } from 'vue';
-import type { AppError, QueryResult, ScriptNode, TableSchema } from '@/types/ipc';
-import type { LimitOption, QueryMessage } from '@/types/query';
+import type {
+  AppError,
+  QueryResult,
+  ScriptNode,
+  SortDirection,
+  TableSchema,
+} from '@/types/ipc';
+import type { LimitOption, PageSizeOption, QueryMessage } from '@/types/query';
 import { freezeQueryResult, formatBytes, formatCompactCount } from '@/types/query';
 import type { QueryTab, SchemaTab, WorkspaceTab } from '@/types/tab';
 import {
+  apiBrowseTableData,
   apiCancelQuery,
+  apiEstimateTableRows,
   apiExecuteQuery,
   apiGetTableSchema,
   isTauriRuntime,
@@ -204,6 +212,7 @@ ORDER BY total_gmv DESC;`;
       {
         id: mysqlTabId,
         kind: 'query',
+        mode: 'sql',
         title: 'pipeline_jobs.sql',
         connectionId: 'mysql-analytics',
         database: 'app_core',
@@ -212,6 +221,14 @@ ORDER BY total_gmv DESC;`;
         savedSql: mysqlSql,
         dirty: false,
         limit: 200,
+        lastExecutedSnapshot: Object.freeze({
+          sql: mysqlSql,
+          connectionId: 'mysql-analytics',
+          database: 'app_core',
+          limit: 200,
+        }),
+        browseState: null,
+        resultMaximized: false,
         isRunning: false,
         runningQueryId: null,
         runningElapsedMs: 0,
@@ -236,6 +253,7 @@ ORDER BY total_gmv DESC;`;
       {
         id: chTabId,
         kind: 'query',
+        mode: 'sql',
         title: 'sales_gmv_agg.sql',
         connectionId: 'ch-analytics',
         database: 'analytics',
@@ -244,6 +262,14 @@ ORDER BY total_gmv DESC;`;
         savedSql: chSql,
         dirty: false,
         limit: 200,
+        lastExecutedSnapshot: Object.freeze({
+          sql: chSql,
+          connectionId: 'ch-analytics',
+          database: 'analytics',
+          limit: 200,
+        }),
+        browseState: null,
+        resultMaximized: false,
         isRunning: false,
         runningQueryId: null,
         runningElapsedMs: 0,
@@ -356,6 +382,7 @@ ORDER BY total_gmv DESC;`;
     const tab: QueryTab = {
       id,
       kind: 'query',
+      mode: 'sql',
       title: opts?.title ?? `查询 ${tabs.value.filter((t) => t.kind === 'query').length + 1}`,
       connectionId: baseConnId,
       database: db,
@@ -364,6 +391,9 @@ ORDER BY total_gmv DESC;`;
       savedSql: opts?.scriptPath ? sql : null,
       dirty: false,
       limit: 200,
+      lastExecutedSnapshot: null,
+      browseState: null,
+      resultMaximized: false,
       isRunning: false,
       runningQueryId: null,
       runningElapsedMs: 0,
@@ -396,8 +426,21 @@ ORDER BY total_gmv DESC;`;
   }
 
   function openQuickPreview(connectionId: string, database: string, table: string) {
+    const existing = tabs.value.find(
+      (t): t is QueryTab =>
+        t.kind === 'query' &&
+        t.mode === 'tableBrowse' &&
+        t.connectionId === connectionId &&
+        t.browseState?.database === database &&
+        t.browseState?.table === table,
+    );
+    if (existing) {
+      selectTab(existing.id);
+      return;
+    }
+
     const conn = useConnectionsStore().getById(connectionId);
-    const sql =
+    const initialSql =
       conn?.engine === 'duckdb'
         ? `SELECT *\nFROM "${database.replace(/"/g, '""')}"."${table.replace(/"/g, '""')}"`
         : `SELECT *\nFROM \`${database}\`.\`${table}\``;
@@ -405,11 +448,25 @@ ORDER BY total_gmv DESC;`;
       connectionId,
       database,
       title: table,
-      sql,
-      autoRun: true,
+      sql: initialSql,
+      autoRun: false,
     });
+    tab.mode = 'tableBrowse';
+    tab.browseState = {
+      database,
+      table,
+      page: 1,
+      pageSize: 200,
+      hasNextPage: false,
+      sortColumn: null,
+      sortDir: null,
+      rowCountText: null,
+      rowCountExact: false,
+      countingRows: false,
+    };
     tab.quickSchemaTable = table;
     void loadQuickSchema(connectionId, database, table);
+    void browseTableData(tab.id);
   }
 
   function openSchemaTab(connectionId: string, database: string, tableName: string) {
@@ -560,16 +617,221 @@ ORDER BY total_gmv DESC;`;
     if (tab?.kind !== 'query') return;
     tab.limit = limit;
     if (rerun) {
-      void executeQuery(tabId, tab.sql);
+      void rerunSnapshotWithLimit(tabId, limit);
     }
   }
 
-  async function executeQuery(tabId: string, statementSql: string) {
+  async function rerunSnapshotWithLimit(tabId: string, newLimit: LimitOption) {
+    const tab = tabs.value.find((t) => t.id === tabId);
+    if (tab?.kind !== 'query') return;
+    tab.limit = newLimit;
+    if (tab.lastExecutedSnapshot) {
+      const snap = tab.lastExecutedSnapshot;
+      await executeQuery(tabId, snap.sql, {
+        connectionId: snap.connectionId,
+        database: snap.database,
+        limit: newLimit,
+        fromSnapshot: true,
+      });
+      return;
+    }
+    if (tab.sql.trim()) {
+      await executeQuery(tabId, tab.sql, { limit: newLimit });
+    }
+  }
+
+  async function refreshResult(tabId: string) {
     const tab = tabs.value.find((t) => t.id === tabId);
     if (tab?.kind !== 'query') return;
 
+    if (tab.isRunning) {
+      await cancelActiveQuery();
+      return;
+    }
+
+    if (tab.mode === 'tableBrowse' && tab.browseState) {
+      await browseTableData(tabId);
+      return;
+    }
+
+    if (tab.lastExecutedSnapshot) {
+      const snap = tab.lastExecutedSnapshot;
+      await executeQuery(tabId, snap.sql, {
+        connectionId: snap.connectionId,
+        database: snap.database,
+        limit: snap.limit,
+        fromSnapshot: true,
+      });
+      return;
+    }
+
+    useUiStore().addToast('尚无已执行的结果快照', 'info', 1600);
+  }
+
+  async function browseTableData(
+    tabId: string,
+    patch?: {
+      page?: number;
+      pageSize?: PageSizeOption;
+      sortColumn?: string | null;
+      sortDir?: SortDirection | null;
+    },
+  ) {
+    const tab = tabs.value.find((t) => t.id === tabId);
+    if (tab?.kind !== 'query' || !tab.browseState) return;
+    if (tab.isRunning) return;
+
     const uiStore = useUiStore();
-    if (!tab.connectionId) {
+    const bs = tab.browseState;
+    const nextPage = Math.max(1, patch?.page ?? bs.page);
+    const nextPageSize = patch?.pageSize ?? bs.pageSize;
+    const nextSortCol = patch && 'sortColumn' in patch ? (patch.sortColumn ?? null) : bs.sortColumn;
+    const nextSortDir =
+      patch && 'sortDir' in patch
+        ? (patch.sortDir ?? null)
+        : nextSortCol
+          ? (bs.sortDir ?? 'asc')
+          : null;
+
+    const queryId = makeQueryId();
+    const startedAt = performance.now();
+    tab.isRunning = true;
+    tab.runningQueryId = queryId;
+    tab.runningElapsedMs = 0;
+
+    const timer = window.setInterval(() => {
+      tab.runningElapsedMs = Math.round(performance.now() - startedAt);
+    }, 60);
+    runningTimers.set(tabId, timer);
+
+    try {
+      const res = await apiBrowseTableData({
+        queryId,
+        connectionId: tab.connectionId,
+        database: bs.database,
+        table: bs.table,
+        page: nextPage,
+        pageSize: nextPageSize,
+        sortColumn: nextSortCol,
+        sortDir: nextSortDir,
+      });
+      const frozen = freezeQueryResult(res.result);
+      resultStore.set(tabId, frozen);
+      bs.page = res.page;
+      bs.pageSize = (res.pageSize === 100 || res.pageSize === 500 ? res.pageSize : 200);
+      bs.hasNextPage = res.hasNextPage;
+      bs.sortColumn = res.sortColumn;
+      bs.sortDir = res.sortDir;
+      tab.sql = frozen.executedSql;
+      tab.execTimeMs = frozen.stats.elapsedMs;
+      tab.selectedCell = null;
+      tab.inspectorOpen = false;
+      tab.sortCol = null;
+      tab.lastExecutedSnapshot = Object.freeze({
+        sql: frozen.executedSql,
+        connectionId: tab.connectionId,
+        database: bs.database,
+        limit: null,
+      });
+
+      const sortNote = bs.sortColumn ? ` · ORDER BY ${bs.sortColumn} ${(bs.sortDir ?? 'asc').toUpperCase()}` : '';
+      tab.messages.unshift(
+        makeMsg(
+          'success',
+          `[浏览] ${bs.database}.${bs.table} 第 ${bs.page} 页${sortNote} · ${frozen.stats.rowCount} 行 (${frozen.stats.elapsedMs} ms)`,
+        ),
+      );
+      if (tab.messages.length > 80) tab.messages.length = 80;
+
+      if (activeTabId.value === tabId) {
+        activeResult.value = frozen;
+      }
+      tab.activeSubTab = 'grid';
+    } catch (err) {
+      const appErr = err as AppError;
+      if (appErr?.code === 'cancelled') {
+        tab.messages.unshift(makeMsg('warn', '分页查询已中止 · 已发送 KILL QUERY'));
+        uiStore.addToast('查询已中止 (Esc)', 'warn', 1800);
+      } else {
+        const msg = formatErr(err);
+        tab.messages.unshift(makeMsg('error', `浏览表数据失败: ${msg}`));
+        tab.activeSubTab = 'messages';
+        uiStore.addToast(`浏览失败: ${msg}`, 'error', 4200);
+      }
+    } finally {
+      clearRunningTimer(tabId);
+      tab.isRunning = false;
+      tab.runningQueryId = null;
+      tab.runningElapsedMs = 0;
+    }
+  }
+
+  async function estimateBrowseRows(tabId: string, exact: boolean) {
+    const tab = tabs.value.find((t) => t.id === tabId);
+    if (tab?.kind !== 'query' || !tab.browseState) return;
+    const bs = tab.browseState;
+    if (bs.countingRows) return;
+    bs.countingRows = true;
+    const uiStore = useUiStore();
+    try {
+      const res = await apiEstimateTableRows({
+        connectionId: tab.connectionId,
+        database: bs.database,
+        table: bs.table,
+        exact,
+      });
+      bs.rowCountText = res.count;
+      bs.rowCountExact = res.exact;
+    } catch (err) {
+      uiStore.addToast(`统计行数失败: ${formatErr(err)}`, 'error', 3200);
+    } finally {
+      bs.countingRows = false;
+    }
+  }
+
+  function convertBrowseTabToSql(tabId: string) {
+    const tab = tabs.value.find((t) => t.id === tabId);
+    if (tab?.kind !== 'query') return;
+    const existingRes = resultStore.get(tabId);
+    tab.mode = 'sql';
+    tab.browseState = null;
+    tab.resultMaximized = false;
+    if (existingRes && tab.sql.trim()) {
+      tab.lastExecutedSnapshot = Object.freeze({
+        sql: tab.sql.trim(),
+        connectionId: tab.connectionId,
+        database: tab.database,
+        limit: tab.limit,
+      });
+    }
+    useUiStore().addToast('已转为自由 SQL 编辑模式', 'info', 1500);
+  }
+
+  function toggleResultMaximized(tabId: string) {
+    const tab = tabs.value.find((t) => t.id === tabId);
+    if (tab?.kind !== 'query') return;
+    tab.resultMaximized = !tab.resultMaximized;
+  }
+
+  async function executeQuery(
+    tabId: string,
+    statementSql: string,
+    override?: {
+      connectionId?: string;
+      database?: string;
+      limit?: LimitOption;
+      fromSnapshot?: boolean;
+    },
+  ) {
+    const tab = tabs.value.find((t) => t.id === tabId);
+    if (tab?.kind !== 'query') return;
+
+    const targetConnId = override?.connectionId ?? tab.connectionId;
+    const targetDb = override?.database ?? tab.database;
+    const targetLimit = override && 'limit' in override ? (override.limit ?? null) : tab.limit;
+
+    const uiStore = useUiStore();
+    if (!targetConnId) {
       uiStore.addToast('请先选择或创建一个数据库连接', 'warn');
       uiStore.openNewConnectionModal();
       return;
@@ -581,8 +843,14 @@ ORDER BY total_gmv DESC;`;
       return;
     }
 
+    // Running explicit SQL switches a tableBrowse tab back into free SQL mode
+    if (!override?.fromSnapshot && tab.mode === 'tableBrowse') {
+      tab.mode = 'sql';
+      tab.browseState = null;
+    }
+
     const connStore = useConnectionsStore();
-    const conn = connStore.getById(tab.connectionId);
+    const conn = connStore.getById(targetConnId);
 
     const runNow = async () => {
       if (tab.isRunning) return;
@@ -600,13 +868,19 @@ ORDER BY total_gmv DESC;`;
       try {
         const res = await apiExecuteQuery({
           queryId,
-          connectionId: tab.connectionId,
-          database: tab.database || null,
+          connectionId: targetConnId,
+          database: targetDb || null,
           sql: trimmed,
-          limit: tab.limit,
+          limit: targetLimit,
         });
         const frozen = freezeQueryResult(res);
         resultStore.set(tabId, frozen);
+        tab.lastExecutedSnapshot = Object.freeze({
+          sql: trimmed,
+          connectionId: targetConnId,
+          database: targetDb,
+          limit: targetLimit,
+        });
         tab.execTimeMs = frozen.stats.elapsedMs;
         tab.selectedCell = null;
         tab.inspectorOpen = false;
@@ -626,7 +900,9 @@ ORDER BY total_gmv DESC;`;
           }
           statsParts.push(`Returned ${frozen.stats.rowCount} rows in ${frozen.stats.elapsedMs} ms`);
           if (frozen.stats.truncated && frozen.stats.appliedLimit !== null) {
-            statsParts.push(`(已应用安全 LIMIT ${frozen.stats.appliedLimit})`);
+            statsParts.push(`(已安全截断至 ${frozen.stats.appliedLimit} 行)`);
+          } else if (frozen.stats.truncated) {
+            statsParts.push('(已触发安全内存熔断截断)');
           }
         }
         tab.messages.unshift(makeMsg('success', statsParts.join(' · ')));
@@ -737,6 +1013,12 @@ ORDER BY total_gmv DESC;`;
     syncRenamedScript,
     detachDeletedScript,
     setTabLimit,
+    rerunSnapshotWithLimit,
+    refreshResult,
+    browseTableData,
+    estimateBrowseRows,
+    convertBrowseTabToSql,
+    toggleResultMaximized,
     executeQuery,
     cancelActiveQuery,
     saveActiveScript,

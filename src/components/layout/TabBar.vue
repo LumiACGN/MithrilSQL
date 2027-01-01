@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Plus, TableProperties, X } from 'lucide-vue-next';
+import { Plus, Table2, TableProperties, X } from 'lucide-vue-next';
 import { getConnectionAccent } from '@/types/connection';
 import { useConnectionsStore } from '@/stores/connections';
 import { useUiStore } from '@/stores/ui';
@@ -57,6 +57,12 @@ function tabTopBarBackground(connId: string): string {
 
         <TableProperties
           v-if="tab.kind === 'schema'"
+          class="w-3.5 h-3.5 shrink-0"
+          :style="{ color: tabAccent(tab.connectionId) }"
+          :stroke-width="1.9"
+        />
+        <Table2
+          v-else-if="tab.kind === 'query' && tab.mode === 'tableBrowse'"
           class="w-3.5 h-3.5 shrink-0"
           :style="{ color: tabAccent(tab.connectionId) }"
           :stroke-width="1.9"

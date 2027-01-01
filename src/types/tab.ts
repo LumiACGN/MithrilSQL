@@ -1,11 +1,33 @@
-import type { LimitOption, QueryMessage, SelectedCellRef } from './query';
+import type { SortDirection } from './ipc';
+import type { LimitOption, PageSizeOption, QueryMessage, SelectedCellRef } from './query';
 
 export type ResultSubTab = 'grid' | 'messages' | 'quickSchema';
 export type SchemaSubTab = 'columns' | 'indexes' | 'ddl';
 
+export interface ExecutedSnapshot {
+  readonly sql: string;
+  readonly connectionId: string;
+  readonly database: string;
+  readonly limit: LimitOption;
+}
+
+export interface TableBrowseState {
+  database: string;
+  table: string;
+  page: number;
+  pageSize: PageSizeOption;
+  hasNextPage: boolean;
+  sortColumn: string | null;
+  sortDir: SortDirection | null;
+  rowCountText: string | null;
+  rowCountExact: boolean;
+  countingRows: boolean;
+}
+
 export interface QueryTab {
   readonly id: string;
   readonly kind: 'query';
+  mode: 'sql' | 'tableBrowse';
   title: string;
   connectionId: string;
   database: string;
@@ -14,6 +36,9 @@ export interface QueryTab {
   savedSql: string | null;
   dirty: boolean;
   limit: LimitOption;
+  lastExecutedSnapshot: ExecutedSnapshot | null;
+  browseState: TableBrowseState | null;
+  resultMaximized: boolean;
   isRunning: boolean;
   runningQueryId: string | null;
   runningElapsedMs: number;

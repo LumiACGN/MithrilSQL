@@ -78,6 +78,8 @@ pub fn run() {
             commands::metadata::refresh_schema_cache,
             // SQL Execution & Cancellation
             commands::query::execute_query,
+            commands::query::browse_table_data,
+            commands::query::estimate_table_rows,
             commands::query::cancel_query,
             // Local .sql Scripts
             commands::scripts::list_script_roots,

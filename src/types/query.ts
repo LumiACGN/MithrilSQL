@@ -9,6 +9,9 @@ export const LIMIT_OPTIONS: readonly { label: string; value: LimitOption }[] = [
   { label: '无限制', value: null },
 ];
 
+export type PageSizeOption = 100 | 200 | 500;
+export const PAGE_SIZE_OPTIONS: readonly PageSizeOption[] = [100, 200, 500];
+
 export interface QueryMessage {
   readonly id: string;
   readonly time: string;
@@ -19,6 +22,13 @@ export interface QueryMessage {
 export interface SelectedCellRef {
   readonly rowIdx: number;
   readonly colIdx: number;
+}
+
+export interface CellSelectionRange {
+  readonly anchorRow: number;
+  readonly anchorCol: number;
+  readonly focusRow: number;
+  readonly focusCol: number;
 }
 
 /**

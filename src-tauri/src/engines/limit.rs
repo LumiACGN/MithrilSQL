@@ -1,13 +1,17 @@
-/// Result of applying a default safety `LIMIT N+1` clause to a query.
-#[derive(Debug, Clone)]
-pub struct LimitTransform {
-    /// SQL statement to send to the database engine.
+/// Result of inspecting a query to determine its streaming safety limit
+/// **without** rewriting the user's original SQL statement.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LimitPolicy {
+    /// Trimmed SQL statement without trailing semicolons — NEVER rewritten.
     pub sql: String,
-    /// Configured limit `N` if injected, else `None`.
+    /// Configured limit `N` when a read query lacks a top-level `LIMIT`, else `None`.
     pub applied_limit: Option<u32>,
-    /// Maximum number of rows to keep in memory (`N`). When the server yields
-    /// row `N+1`, we mark `truncated = true` and stop reading immediately.
+    /// Maximum number of rows to retain in memory (`N`). The streaming reader
+    /// reads up to row `N + 1`: if row `N + 1` exists, it discards that row,
+    /// sets `truncated = true`, and stops immediately.
     pub fetch_limit: Option<usize>,
+    /// True for read-only result queries (`SELECT`, non-DML `WITH`, DuckDB `FROM` shorthand).
+    pub is_read_query: bool,
 }
 
 /// Top-level SQL keywords extracted while ignoring quotes, identifiers, and comments.
@@ -159,49 +163,59 @@ fn strip_trailing_semicolon(sql: &str) -> &str {
     trimmed
 }
 
-/// Injects `LIMIT {n+1}` on top-level `SELECT` / `WITH ... SELECT` statements
-/// that do not already declare a top-level `LIMIT`, `FORMAT`, `INTO`, or locking clause.
-pub fn apply_default_limit(raw_sql: &str, limit: Option<u32>) -> LimitTransform {
+/// Resolves the streaming/server safety row limit for a free SQL statement
+/// without modifying the SQL text itself.
+pub fn resolve_limit_policy(raw_sql: &str, configured_limit: Option<u32>) -> LimitPolicy {
     let clean = strip_trailing_semicolon(raw_sql);
-    let Some(n) = limit else {
-        return LimitTransform {
-            sql: clean.to_string(),
+    if clean.is_empty() {
+        return LimitPolicy {
+            sql: String::new(),
             applied_limit: None,
             fetch_limit: None,
-        };
-    };
-
-    if clean.is_empty() || n == 0 {
-        return LimitTransform {
-            sql: clean.to_string(),
-            applied_limit: None,
-            fetch_limit: None,
+            is_read_query: false,
         };
     }
 
     let tokens = tokenize_keywords(clean);
     let Some(first) = tokens.first() else {
-        return LimitTransform {
+        return LimitPolicy {
             sql: clean.to_string(),
             applied_limit: None,
             fetch_limit: None,
+            is_read_query: false,
         };
     };
 
-    if first.word != "SELECT" && first.word != "WITH" {
-        return LimitTransform {
+    // Determine whether this is a read query (SELECT / non-DML WITH / DuckDB `FROM tbl` shorthand)
+    let is_with_dml = first.word == "WITH"
+        && tokens.iter().any(|t| {
+            t.depth == 0
+                && matches!(t.word.as_str(), "INSERT" | "UPDATE" | "DELETE" | "REPLACE")
+        });
+    let is_read_query =
+        matches!(first.word.as_str(), "SELECT" | "FROM") || (first.word == "WITH" && !is_with_dml);
+
+    if !is_read_query {
+        return LimitPolicy {
             sql: clean.to_string(),
             applied_limit: None,
             fetch_limit: None,
+            is_read_query: false,
         };
     }
 
+    let Some(n) = configured_limit.filter(|&v| v > 0) else {
+        return LimitPolicy {
+            sql: clean.to_string(),
+            applied_limit: None,
+            fetch_limit: None,
+            is_read_query: true,
+        };
+    };
+
     let has_blocking_clause = tokens.iter().any(|t| {
         t.depth == 0
-            && matches!(
-                t.word.as_str(),
-                "LIMIT" | "FORMAT" | "OUTFILE" | "DUMPFILE" | "SETTINGS"
-            )
+            && matches!(t.word.as_str(), "LIMIT" | "OUTFILE" | "DUMPFILE")
     });
 
     // Skip MySQL locking clauses (`FOR UPDATE`, `LOCK IN SHARE MODE`)
@@ -211,34 +225,19 @@ pub fn apply_default_limit(raw_sql: &str, limit: Option<u32>) -> LimitTransform 
     });
 
     if has_blocking_clause || has_locking_clause {
-        return LimitTransform {
+        return LimitPolicy {
             sql: clean.to_string(),
             applied_limit: None,
             fetch_limit: None,
+            is_read_query: true,
         };
     }
 
-    // Also skip statements where `WITH` is actually a DDL/INSERT/UPDATE/DELETE body
-    if first.word == "WITH"
-        && tokens.iter().any(|t| {
-            matches!(
-                t.word.as_str(),
-                "INSERT" | "UPDATE" | "DELETE" | "REPLACE"
-            )
-        })
-    {
-        return LimitTransform {
-            sql: clean.to_string(),
-            applied_limit: None,
-            fetch_limit: None,
-        };
-    }
-
-    let probe_limit = n.saturating_add(1);
-    LimitTransform {
-        sql: format!("{clean}\nLIMIT {probe_limit}"),
+    LimitPolicy {
+        sql: clean.to_string(),
         applied_limit: Some(n),
         fetch_limit: Some(n as usize),
+        is_read_query: true,
     }
 }
 
@@ -247,51 +246,68 @@ mod tests {
     use super::*;
 
     #[test]
-    fn injects_limit_plus_one_for_plain_select() {
-        let out = apply_default_limit("SELECT * FROM users;", Some(200));
+    fn preserves_plain_select_verbatim_and_returns_limit_policy() {
+        let out = resolve_limit_policy("SELECT * FROM users;", Some(200));
+        assert_eq!(out.sql, "SELECT * FROM users");
         assert_eq!(out.applied_limit, Some(200));
         assert_eq!(out.fetch_limit, Some(200));
-        assert_eq!(out.sql, "SELECT * FROM users\nLIMIT 201");
+        assert!(out.is_read_query);
     }
 
     #[test]
-    fn respects_subquery_limit_and_still_injects_outer_limit() {
+    fn respects_subquery_limit_without_rewriting_outer_sql() {
         let sql = "WITH cte AS (SELECT id FROM t LIMIT 5) SELECT * FROM cte;";
-        let out = apply_default_limit(sql, Some(200));
+        let out = resolve_limit_policy(sql, Some(200));
+        assert_eq!(out.sql, "WITH cte AS (SELECT id FROM t LIMIT 5) SELECT * FROM cte");
         assert_eq!(out.applied_limit, Some(200));
-        assert!(out.sql.ends_with("LIMIT 201"));
+        assert_eq!(out.fetch_limit, Some(200));
+        assert!(out.is_read_query);
     }
 
     #[test]
-    fn skips_when_top_level_limit_exists() {
-        let sql = "SELECT * FROM users LIMIT 50;";
-        let out = apply_default_limit(sql, Some(200));
+    fn respects_explicit_top_level_limit() {
+        let sql = "SELECT * FROM users LIMIT 5000;";
+        let out = resolve_limit_policy(sql, Some(200));
+        assert_eq!(out.sql, "SELECT * FROM users LIMIT 5000");
         assert_eq!(out.applied_limit, None);
         assert_eq!(out.fetch_limit, None);
-        assert_eq!(out.sql, "SELECT * FROM users LIMIT 50");
+        assert!(out.is_read_query);
     }
 
     #[test]
     fn ignores_limit_inside_string_or_comment() {
         let sql = "-- LIMIT 10\nSELECT 'LIMIT 5' AS note FROM users";
-        let out = apply_default_limit(sql, Some(100));
+        let out = resolve_limit_policy(sql, Some(100));
+        assert_eq!(out.sql, sql);
         assert_eq!(out.applied_limit, Some(100));
-        assert!(out.sql.ends_with("LIMIT 101"));
+        assert!(out.is_read_query);
     }
 
     #[test]
-    fn skips_non_select_and_clickhouse_format_and_none() {
-        let upd = apply_default_limit("UPDATE users SET a = 1", Some(200));
+    fn detects_duckdb_from_shorthand() {
+        let out = resolve_limit_policy("FROM users;", Some(200));
+        assert_eq!(out.sql, "FROM users");
+        assert_eq!(out.applied_limit, Some(200));
+        assert!(out.is_read_query);
+    }
+
+    #[test]
+    fn skips_non_read_queries_and_unlimited_mode() {
+        let upd = resolve_limit_policy("UPDATE users SET a = 1", Some(200));
         assert_eq!(upd.applied_limit, None);
+        assert!(!upd.is_read_query);
 
-        let show = apply_default_limit("SHOW TABLES", Some(200));
+        let show = resolve_limit_policy("SHOW TABLES", Some(200));
         assert_eq!(show.applied_limit, None);
+        assert!(!show.is_read_query);
 
-        let ch_fmt = apply_default_limit("SELECT 1 FORMAT JSON", Some(200));
-        assert_eq!(ch_fmt.applied_limit, None);
+        let with_ins = resolve_limit_policy("WITH cte AS (SELECT 1) INSERT INTO t SELECT * FROM cte", Some(200));
+        assert_eq!(with_ins.applied_limit, None);
+        assert!(!with_ins.is_read_query);
 
-        let unlimited = apply_default_limit("SELECT * FROM users", None);
+        let unlimited = resolve_limit_policy("SELECT * FROM users", None);
         assert_eq!(unlimited.applied_limit, None);
         assert_eq!(unlimited.fetch_limit, None);
+        assert!(unlimited.is_read_query);
     }
 }
