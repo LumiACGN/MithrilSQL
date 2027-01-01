@@ -41,7 +41,6 @@ jobs:
     env:
       RUSTC_WRAPPER: sccache
       CARGO_INCREMENTAL: "0"
-      SCCACHE_DIR: ${{ runner.temp }}/sccache
       SCCACHE_CACHE_SIZE: "4G"
     steps:
       - uses: actions/checkout@v4
@@ -80,7 +79,7 @@ jobs:
       - name: Cache sccache directory
         uses: actions/cache@v4
         with:
-          path: ${{ env.SCCACHE_DIR }}
+          path: ${{ runner.temp }}/sccache
           key: ${{ matrix.name }}-sccache-${{ hashFiles('src-tauri/Cargo.lock') }}
           restore-keys: |
             ${{ matrix.name }}-sccache-
@@ -95,6 +94,7 @@ jobs:
         env:
           APPIMAGE_EXTRACT_AND_RUN: "1"
           CI: "true"
+          SCCACHE_DIR: ${{ runner.temp }}/sccache
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: pnpm tauri build --target ${{ matrix.rust_target }} --bundles ${{ matrix.bundles }}
@@ -102,6 +102,8 @@ jobs:
       - name: Print sccache stats and stop server
         if: always()
         continue-on-error: true
+        env:
+          SCCACHE_DIR: ${{ runner.temp }}/sccache
         shell: bash
         run: |
           sccache --show-stats || true
