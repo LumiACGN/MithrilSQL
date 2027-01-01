@@ -54,12 +54,17 @@ async function handleCopy() {
     ></div>
 
     <aside
-      class="hud-panel flex flex-col min-h-0 h-full select-none"
+      class="hud-panel relative flex flex-col min-h-0 h-full select-none"
       :style="{
         width: `${ui.inspectorWidth}px`,
         backgroundColor: 'var(--bg-surface)',
       }"
     >
+      <span
+        v-if="ui.theme === 'mithril' && ui.decorEnabled"
+        class="absolute top-0 left-0 right-0 h-[1.5px] pointer-events-none z-10"
+        style="background: var(--prism-gradient);"
+      ></span>
       <!-- Header -->
       <div
         class="h-[34px] px-3 border-b flex items-center justify-between gap-2 shrink-0"
@@ -176,8 +181,8 @@ async function handleCopy() {
           <!-- Formatted JSON -->
           <pre
             v-else-if="inspected.kind === 'json'"
-            class="p-3 rounded-md border font-mono-code text-[11.5px] leading-[1.6] text-[#4fd1a5] whitespace-pre-wrap break-all"
-            style="background-color: var(--bg-app); border-color: var(--border-subtle);"
+            class="p-3 rounded-md border font-mono-code text-[11.5px] leading-[1.6] whitespace-pre-wrap break-all"
+            style="background-color: var(--bg-app); border-color: var(--border-subtle); color: var(--badge-str-fg);"
           >{{ inspected.prettyText }}</pre>
 
           <!-- Plain / Multiline Text -->

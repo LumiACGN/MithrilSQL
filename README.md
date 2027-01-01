@@ -55,12 +55,12 @@
 
 ## 下载与使用（Windows）
 
-前往 [GitHub Releases](https://github.com/LumiACGN/MithrilSQL/releases) 下载最新 **`v0.1.1`** 版本：
+前往 [GitHub Releases](https://github.com/LumiACGN/MithrilSQL/releases) 下载最新 **`v0.2.0`** 版本：
 
 | 安装包 | 说明 | 适用场景 |
 |---|---|---|
-| `MithrilSQL_0.1.1_x64-setup.exe` | NSIS 安装版（**当前用户模式，无需管理员权限**，自动检测 WebView2） | 日常长期使用、开始菜单快捷方式 |
-| `MithrilSQL_0.1.1_windows_x64_portable.zip` | 绿色免安装版，解压即运行单个 `mithrilsql.exe` | U 盘随身携带、临时环境、免安装 |
+| `MithrilSQL_0.2.0_x64-setup.exe` | NSIS 安装版（**当前用户模式，无需管理员权限**，自动检测 WebView2） | 日常长期使用、开始菜单快捷方式 |
+| `MithrilSQL_0.2.0_windows_x64_portable.zip` | 绿色免安装版，解压即运行单个 `mithrilsql.exe` | U 盘随身携带、临时环境、免安装 |
 
 ### 重要提示
 - **环境依赖**：仅依赖 Windows 10 / 11 系统内置的 **Microsoft Edge WebView2 Runtime**，无需安装 Java、Node.js 或 Rust。

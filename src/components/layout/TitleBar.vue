@@ -16,6 +16,7 @@ import { isTauriRuntime } from '@/api/tauri';
 import { useUiStore, type ThemeMode } from '@/stores/ui';
 
 const ui = useUiStore();
+const appVersion = __APP_VERSION__;
 const isMaximized = ref(false);
 const themeMenuOpen = ref(false);
 const themeMenuRef = ref<HTMLElement | null>(null);
@@ -155,7 +156,7 @@ onBeforeUnmount(() => {
           class="hidden sm:inline text-[9.5px] font-mono-code px-1.5 py-[0.5px] rounded border text-[var(--text-muted)]"
           style="background-color: var(--bg-elevated); border-color: var(--border-subtle);"
         >
-          v0.1
+          v{{ appVersion }}
         </span>
       </div>
     </div>

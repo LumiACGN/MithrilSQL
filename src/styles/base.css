@@ -120,6 +120,42 @@
   background-image: none;
 }
 
+/* Pure-CSS Prism Metallic Gradient 1px Card Border */
+.mithril-prism-card {
+  border: 1px solid transparent;
+  background:
+    linear-gradient(var(--bg-surface), var(--bg-surface)) padding-box,
+    var(--prism-border-grad) border-box;
+  box-shadow: var(--card-shadow);
+}
+
+[data-decor='minimal'] .mithril-prism-card,
+[data-theme='dark'] .mithril-prism-card {
+  border-color: var(--border-strong);
+  background: var(--bg-surface);
+}
+
+/* Skewed Tactical HUD Tag (de-skewed automatically in Dark / Stealth) */
+.hud-slant-tag {
+  display: inline-flex;
+  align-items: center;
+  transform: skewX(-10deg);
+}
+
+.hud-slant-tag > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transform: skewX(10deg);
+}
+
+[data-decor='minimal'] .hud-slant-tag,
+[data-theme='dark'] .hud-slant-tag,
+[data-decor='minimal'] .hud-slant-tag > span,
+[data-theme='dark'] .hud-slant-tag > span {
+  transform: none;
+}
+
 /* Subtle tactical HUD corner chamfer (disabled cleanly in dark / minimal mode) */
 .hud-chamfer {
   clip-path: polygon(

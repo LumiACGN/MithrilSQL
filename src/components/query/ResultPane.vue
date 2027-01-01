@@ -311,19 +311,48 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', handleOutside));
         />
         <div
           v-else
-          class="flex-1 flex flex-col items-center justify-center gap-1.5 text-[var(--text-muted)] text-[12.5px]"
+          class="flex-1 flex flex-col items-center justify-center p-4"
           style="background-color: var(--bg-app);"
         >
-          <span>
-            <span
-              v-if="ui.decorEnabled && ui.theme !== 'dark'"
-              class="mr-1"
-              style="color: var(--accent);"
-            >
-              ✦ Ready to Cast ·
-            </span>
-            按 <kbd class="font-mono-code px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)]">Ctrl+Enter</kbd> 执行光标所在 SQL 语句
-          </span>
+          <div
+            class="w-full max-w-[460px] rounded-xl border px-5 py-4 space-y-3"
+            style="background-color: var(--bg-surface); border-color: var(--border-subtle);"
+          >
+            <div class="flex items-center justify-between gap-2 text-[12px] font-medium text-[var(--text-primary)]">
+              <span class="flex items-center gap-1.5">
+                <span
+                  v-if="ui.decorEnabled && ui.theme !== 'dark'"
+                  style="color: var(--accent);"
+                >✦</span>
+                <span>{{ ui.decorEnabled && ui.theme !== 'dark' ? 'Ready to Cast · 等待执行 SQL' : '就绪 · 等待执行 SQL' }}</span>
+              </span>
+              <span class="text-[10px] font-mono-code text-[var(--text-muted)]">SQL</span>
+            </div>
+
+            <div class="space-y-1.5 text-[11.5px] font-mono-code text-[var(--text-secondary)]">
+              <div class="flex items-center gap-2.5">
+                <kbd
+                  class="w-[82px] text-center px-1.5 py-[1.5px] rounded border text-[10px] shrink-0"
+                  style="background-color: var(--bg-elevated); border-color: var(--border-subtle); color: var(--text-primary);"
+                >Ctrl+Enter</kbd>
+                <span class="font-sans text-[var(--text-muted)]">执行光标所在语句块（有选区仅执行选区）</span>
+              </div>
+              <div class="flex items-center gap-2.5">
+                <kbd
+                  class="w-[82px] text-center px-1.5 py-[1.5px] rounded border text-[10px] shrink-0"
+                  style="background-color: var(--bg-elevated); border-color: var(--border-subtle); color: var(--text-primary);"
+                >Ctrl+Space</kbd>
+                <span class="font-sans text-[var(--text-muted)]">呼出 0ms 本地 Schema 缓存补全</span>
+              </div>
+              <div class="flex items-center gap-2.5">
+                <kbd
+                  class="w-[82px] text-center px-1.5 py-[1.5px] rounded border text-[10px] shrink-0"
+                  style="background-color: var(--bg-elevated); border-color: var(--border-subtle); color: var(--text-primary);"
+                >Esc</kbd>
+                <span class="font-sans text-[var(--text-muted)]">运行中立即中止流并发送 KILL QUERY</span>
+              </div>
+            </div>
+          </div>
         </div>
 
         <CellInspector
@@ -347,11 +376,15 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', handleOutside));
         >
           <span class="text-[var(--text-muted)] shrink-0">[{{ msg.time }}]</span>
           <span
-            :class="{
-              'text-[var(--text-secondary)]': msg.level === 'info',
-              'text-[#4fd1a5]': msg.level === 'success',
-              'text-[#f0a43b]': msg.level === 'warn',
-              'text-[#f2555a]': msg.level === 'error',
+            :style="{
+              color:
+                msg.level === 'success'
+                  ? 'var(--badge-str-fg)'
+                  : msg.level === 'warn'
+                    ? 'var(--badge-arr-fg)'
+                    : msg.level === 'error'
+                      ? 'var(--env-prod)'
+                      : 'var(--text-secondary)',
             }"
           >
             {{ msg.text }}

@@ -87,7 +87,7 @@ const manaLevel = computed(() => {
         style="color: var(--accent);"
       >
         <Loader2 class="w-3 h-3 animate-spin" />
-        <span>{{ ui.decorEnabled ? '✦ Casting Query...' : 'Executing...' }}</span>
+        <span>{{ ui.decorEnabled && ui.theme !== 'dark' ? '✦ Casting Query...' : 'Executing...' }}</span>
       </span>
       <span
         v-else-if="ui.decorEnabled && ui.theme !== 'dark'"

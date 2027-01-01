@@ -1,14 +1,23 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { FolderPlus, Plus, Search, X } from 'lucide-vue-next';
+import { useConnectionsStore } from '@/stores/connections';
 import { useScriptsStore } from '@/stores/scripts';
 import { useUiStore } from '@/stores/ui';
 import ConnectionTree from './ConnectionTree.vue';
 import ScriptTree from './ScriptTree.vue';
 
 const ui = useUiStore();
+const connStore = useConnectionsStore();
 const scriptsStore = useScriptsStore();
 const filterText = ref('');
+
+const mysqlCount = computed(
+  () => connStore.connections.filter((c) => c.engine === 'mysql').length,
+);
+const chCount = computed(
+  () => connStore.connections.filter((c) => c.engine === 'clickhouse').length,
+);
 
 function onPrimaryAction() {
   if (ui.sidebarMode === 'connections') {
@@ -102,6 +111,27 @@ function onPrimaryAction() {
     <div class="flex-1 overflow-y-auto px-1.5 pb-3 min-h-0">
       <ConnectionTree v-if="ui.sidebarMode === 'connections'" :filter="filterText" />
       <ScriptTree v-else :filter="filterText" />
+    </div>
+
+    <!-- Sleek Engine Readiness Footer (eliminates empty vertical void) -->
+    <div
+      class="h-[30px] shrink-0 px-2.5 border-t flex items-center justify-between text-[10.5px] font-mono-code text-[var(--text-muted)]"
+      style="border-color: var(--border-subtle); background-color: var(--bg-sidebar);"
+    >
+      <div class="flex items-center gap-2.5">
+        <span class="inline-flex items-center gap-1" title="MySQL 已配置实例数">
+          <span class="w-[5px] h-[5px] rounded-full" style="background-color: var(--engine-mysql);"></span>
+          <span>MY {{ mysqlCount }}</span>
+        </span>
+        <span class="inline-flex items-center gap-1" title="ClickHouse 已配置实例数">
+          <span class="w-[5px] h-[5px] rounded-full" style="background-color: var(--engine-clickhouse);"></span>
+          <span>CH {{ chCount }}</span>
+        </span>
+      </div>
+
+      <span class="text-[10px] opacity-80">
+        {{ ui.sidebarMode === 'scripts' ? `${scriptsStore.roots.length} 文件夹` : 'SSH · SQLite' }}
+      </span>
     </div>
   </aside>
 </template>

@@ -282,11 +282,11 @@ onBeforeUnmount(() => document.removeEventListener('click', closeContextMenu));
         >
           <!-- Corner # Index Header -->
           <div
-            class="sticky left-0 z-30 shrink-0 flex items-center justify-end pr-2 text-[10.5px] text-[var(--text-muted)] select-none"
+            class="sticky left-0 z-30 shrink-0 flex items-center justify-end pr-2 text-[10.5px] font-semibold text-[var(--text-muted)] select-none"
             :style="{
               width: `${INDEX_COL_WIDTH}px`,
               backgroundColor: 'var(--grid-idx-bg)',
-              borderRight: '1px solid var(--border-subtle)',
+              borderRight: '1px solid var(--grid-col-divider)',
             }"
           >
             #
