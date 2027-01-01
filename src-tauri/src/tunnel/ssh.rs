@@ -1,11 +1,14 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use russh::client::{self, Handle};
-use russh::keys::{load_secret_key, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
+use russh::keys::{
+    check_known_hosts, load_secret_key, Error as RusshKeyError, HashAlg, PrivateKeyWithHashAlg,
+    PublicKey, PublicKeyOrCertificate,
+};
 use russh::Disconnect;
 use tokio::io::copy_bidirectional;
 use tokio::net::TcpListener;
@@ -16,18 +19,82 @@ use uuid::Uuid;
 
 use crate::error::{AppError, AppResult, ErrorCode};
 use crate::models::{SshAuthType, SshTunnelConfig};
+use crate::storage::SqliteStore;
 use crate::tunnel::{TunnelEndpoint, TunnelProvider};
 
-struct SshClientHandler;
+/// Verifies an SSH bastion's public key using a hybrid strategy:
+/// 1. Check OpenSSH `~/.ssh/known_hosts` first (aborting immediately on `KeyChanged`).
+/// 2. Fall back to MithrilSQL SQLite TOFU fingerprint pinning (`ssh_known_hosts`).
+pub fn verify_host_key_tofu(
+    sqlite: &SqliteStore,
+    host: &str,
+    port: u16,
+    pub_key: &PublicKey,
+) -> Result<(), String> {
+    let host_port = format!("{}:{}", host.trim().to_ascii_lowercase(), port);
+    let algo = pub_key.algorithm().to_string();
+    let fp = pub_key.fingerprint(HashAlg::Sha256).to_string();
+
+    // 1. Honor OpenSSH system known_hosts when present
+    match check_known_hosts(host.trim(), port, pub_key) {
+        Ok(true) => {
+            let _ = sqlite.upsert_ssh_host_fingerprint(&host_port, &algo, &fp);
+            return Ok(());
+        }
+        Err(RusshKeyError::KeyChanged { line }) => {
+            return Err(format!(
+                "SSH 主机公钥指纹不匹配 ({host_port}，与 ~/.ssh/known_hosts 第 {line} 行冲突)。\n收到 ({algo}): {fp}\n疑似中间人攻击，已中止连接。"
+            ));
+        }
+        Ok(false) | Err(_) => {
+            // Host not in ~/.ssh/known_hosts (or file missing) -> fall through to SQLite TOFU
+        }
+    }
+
+    // 2. SQLite TOFU (Trust On First Use) fingerprint pinning
+    match sqlite.get_ssh_host_fingerprint(&host_port) {
+        Ok(Some((saved_algo, saved_fp))) => {
+            if saved_fp == fp {
+                let _ = sqlite.upsert_ssh_host_fingerprint(&host_port, &algo, &fp);
+                Ok(())
+            } else {
+                Err(format!(
+                    "SSH 跳板机公钥指纹已变更 ({host_port})，疑似中间人攻击！\n已信任 ({saved_algo}): {saved_fp}\n本次收到 ({algo}): {fp}\n如跳板机确实重建，请在连接设置的 SSH 面板点击「重置跳板机指纹 (TOFU)」。"
+                ))
+            }
+        }
+        Ok(None) => {
+            let _ = sqlite.upsert_ssh_host_fingerprint(&host_port, &algo, &fp);
+            Ok(())
+        }
+        Err(e) => Err(format!("校验本地 SSH 主机指纹失败: {e}")),
+    }
+}
+
+struct SshClientHandler {
+    host: String,
+    port: u16,
+    sqlite: Arc<SqliteStore>,
+    mismatch_error: Arc<Mutex<Option<String>>>,
+}
 
 impl client::Handler for SshClientHandler {
     type Error = russh::Error;
 
     async fn check_server_key(
         &mut self,
-        _server_public_key: &PublicKeyOrCertificate,
+        server_public_key: &PublicKeyOrCertificate,
     ) -> Result<bool, Self::Error> {
-        Ok(true)
+        let pub_key = server_public_key.public_key();
+        match verify_host_key_tofu(&self.sqlite, &self.host, self.port, &pub_key) {
+            Ok(()) => Ok(true),
+            Err(msg) => {
+                if let Ok(mut slot) = self.mismatch_error.lock() {
+                    *slot = Some(msg);
+                }
+                Ok(false)
+            }
+        }
     }
 }
 
@@ -57,12 +124,14 @@ pub fn expand_tilde(path: &str) -> PathBuf {
 
 /// Pure-Rust SSH port-forwarding provider powered by `russh` (`aws-lc-rs`).
 pub struct RusshTunnelProvider {
+    sqlite: Arc<SqliteStore>,
     tunnels: RwLock<HashMap<String, ActiveTunnel>>,
 }
 
 impl RusshTunnelProvider {
-    pub fn new() -> Self {
+    pub fn new(sqlite: Arc<SqliteStore>) -> Self {
         Self {
+            sqlite,
             tunnels: RwLock::new(HashMap::new()),
         }
     }
@@ -80,12 +149,6 @@ impl RusshTunnelProvider {
                 .disconnect(Disconnect::ByApplication, "", "en")
                 .await;
         }
-    }
-}
-
-impl Default for RusshTunnelProvider {
-    fn default() -> Self {
-        Self::new()
     }
 }
 
@@ -113,16 +176,37 @@ impl TunnelProvider for RusshTunnelProvider {
         ssh_cfg.keepalive_max = 3;
         let ssh_cfg = Arc::new(ssh_cfg);
 
-        let mut session = tokio::time::timeout(
+        let mismatch_error: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+        let handler = SshClientHandler {
+            host: ssh_host.to_string(),
+            port: config.port,
+            sqlite: Arc::clone(&self.sqlite),
+            mismatch_error: Arc::clone(&mismatch_error),
+        };
+
+        let mut session = match tokio::time::timeout(
             Duration::from_secs(12),
-            client::connect(ssh_cfg, (ssh_host, config.port), SshClientHandler),
+            client::connect(ssh_cfg, (ssh_host, config.port), handler),
         )
         .await
-        .map_err(|_| AppError::new(ErrorCode::Timeout, "SSH connection timed out"))?
-        .map_err(|e| {
-            AppError::new(ErrorCode::ConnectionRefused, "Failed to connect to SSH bastion")
-                .with_detail(e.to_string())
-        })?;
+        {
+            Ok(Ok(sess)) => sess,
+            Ok(Err(e)) => {
+                if let Ok(mut slot) = mismatch_error.lock() {
+                    if let Some(msg) = slot.take() {
+                        return Err(AppError::new(ErrorCode::AuthFailed, msg));
+                    }
+                }
+                return Err(AppError::new(
+                    ErrorCode::ConnectionRefused,
+                    "Failed to connect to SSH bastion",
+                )
+                .with_detail(e.to_string()));
+            }
+            Err(_) => {
+                return Err(AppError::new(ErrorCode::Timeout, "SSH connection timed out"));
+            }
+        };
 
         let auth_res = match config.auth_type {
             SshAuthType::Password => {
@@ -284,7 +368,8 @@ mod tests {
 
     #[tokio::test]
     async fn validates_missing_host_and_close_noop() {
-        let provider = RusshTunnelProvider::new();
+        let sqlite = Arc::new(SqliteStore::open_in_memory().unwrap());
+        let provider = RusshTunnelProvider::new(sqlite);
         let cfg = SshTunnelConfig {
             enabled: true,
             host: "".to_string(),
@@ -301,5 +386,29 @@ mod tests {
 
         // Closing non-existent tunnel is a safe no-op
         assert!(provider.close_tunnel("missing").await.is_ok());
+    }
+
+    #[test]
+    fn tofu_accepts_first_key_rejects_changed_key_and_allows_reset() {
+        use russh::keys::ssh_key::public::{Ed25519PublicKey, KeyData};
+
+        let store = SqliteStore::open_in_memory().unwrap();
+        let host = "tofu-test.invalid";
+        let port = 2222;
+        let key_a = PublicKey::new(KeyData::Ed25519(Ed25519PublicKey([0x11; 32])), "a");
+        let key_b = PublicKey::new(KeyData::Ed25519(Ed25519PublicKey([0x22; 32])), "b");
+
+        // First connection: Trust On First Use
+        assert!(verify_host_key_tofu(&store, host, port, &key_a).is_ok());
+        // Repeat with same key: OK
+        assert!(verify_host_key_tofu(&store, host, port, &key_a).is_ok());
+        // Changed key: MUST reject with mismatch warning
+        let err = verify_host_key_tofu(&store, host, port, &key_b).unwrap_err();
+        assert!(err.contains("SHA256:"));
+        // Reset pinned host key: new key accepted again
+        store
+            .delete_ssh_host_fingerprint(&format!("{host}:{port}"))
+            .unwrap();
+        assert!(verify_host_key_tofu(&store, host, port, &key_b).is_ok());
     }
 }

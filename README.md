@@ -51,16 +51,16 @@
   - **CodeMirror 6** 编辑器：左侧当前 SQL 语句块指示条、`Ctrl+Enter` 智能执行光标所在语句块（有选区时仅执行选区）。
   - **0ms 本地 Schema 自动补全**：表/字段元数据异步缓存至本地 SQLite，输入表别名 `a.` 即可秒级补全列、类型与注释。
   - **本地 `.sql` 脚本树**：直接映射真实文件夹中的 `.sql` 文件，天然兼容 Git 同步；支持新建、内联重命名、删除与连接绑定持久化。
-  - **内置纯 Rust SSH 隧道**：基于 `russh` 支持跳板机 **私钥（含 `~` 展开与 Passphrase）/ 密码** 端口转发，密码与私钥口令全部存入 OS 凭据管理器（Windows Credential Manager），绝不明文落盘。
+  - **内置纯 Rust SSH 隧道**：基于 `russh` 支持跳板机 **私钥（含 `~` 展开与 Passphrase）/ 密码** 端口转发，内置 **`~/.ssh/known_hosts` + TOFU SHA-256 主机公钥指纹校验与变更拦截**，密码与私钥口令全部存入 OS 凭据管理器（Windows Credential Manager），绝不明文落盘。
 
 ## 下载与使用（Windows）
 
-前往 [GitHub Releases](https://github.com/LumiACGN/MithrilSQL/releases) 下载最新 **`v0.2.1`** 版本：
+前往 [GitHub Releases](https://github.com/LumiACGN/MithrilSQL/releases) 下载最新 **`v0.2.2`** 版本：
 
 | 安装包 | 说明 | 适用场景 |
 |---|---|---|
-| `MithrilSQL_0.2.1_x64-setup.exe` | NSIS 安装版（**当前用户模式，无需管理员权限**，自动检测 WebView2） | 日常长期使用、开始菜单快捷方式 |
-| `MithrilSQL_0.2.1_windows_x64_portable.zip` | 绿色免安装版，解压即运行单个 `mithrilsql.exe` | U 盘随身携带、临时环境、免安装 |
+| `MithrilSQL_0.2.2_x64-setup.exe` | NSIS 安装版（**当前用户模式，无需管理员权限**，自动检测 WebView2） | 日常长期使用、开始菜单快捷方式 |
+| `MithrilSQL_0.2.2_windows_x64_portable.zip` | 绿色免安装版，解压即运行单个 `mithrilsql.exe` | U 盘随身携带、临时环境、免安装 |
 
 ### 重要提示
 - **环境依赖**：仅依赖 Windows 10 / 11 系统内置的 **Microsoft Edge WebView2 Runtime**，无需安装 Java、Node.js 或 Rust。
@@ -83,11 +83,20 @@
 
 ## 界面预览
 
-> 截图占位区：欢迎在 Release 后补充三主题与宽表实拍图。
->
-> - `Mithril` 秘银星穹主题 & 宽表检视器 — *（待补充 `docs/preview-mithril.png`）*
-> - `Light` 蔚蓝铂银主题 & ClickHouse 表结构 DDL — *（待补充 `docs/preview-light.png`）*
-> - 空状态纯 SVG 秘银魔导阵与办公极简模式对比 — *（待补充 `docs/preview-empty.png`）*
+### `Mithril` 秘银星穹主题（默认 · 空闲常驻仅 36 MB）
+<p align="center">
+  <img src="./docs/preview-mithril.jpg" alt="MithrilSQL Mithril Theme" width="100%" />
+</p>
+
+### `Dark` 夜影极简主题（纯中性低干扰专注模式）
+<p align="center">
+  <img src="./docs/preview-dark.jpg" alt="MithrilSQL Dark Theme" width="100%" />
+</p>
+
+### `Light` 蔚蓝铂银主题（日系浅色科技感）
+<p align="center">
+  <img src="./docs/preview-light.jpg" alt="MithrilSQL Light Theme" width="100%" />
+</p>
 
 ## 本地开发与构建
 

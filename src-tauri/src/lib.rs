@@ -68,6 +68,7 @@ pub fn run() {
             commands::connections::test_connection,
             commands::connections::disconnect_connection,
             commands::connections::disconnect_all_connections,
+            commands::connections::reset_ssh_host_key,
             // Metadata & Schema Cache
             commands::metadata::list_databases,
             commands::metadata::list_tables,

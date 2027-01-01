@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { reactive, ref, watch } from 'vue';
-import { ChevronDown, FolderOpen, Lock, PlugZap, ShieldCheck, Trash2, X } from 'lucide-vue-next';
+import { ChevronDown, FolderOpen, KeyRound, Lock, PlugZap, ShieldCheck, Trash2, X } from 'lucide-vue-next';
 import type { AppError, EngineType, EnvTag, SaveConnectionRequest, SshAuthType } from '@/types/ipc';
 import { ENV_META } from '@/types/connection';
-import { apiTestConnection, isTauriRuntime } from '@/api/tauri';
+import { apiResetSshHostKey, apiTestConnection, isTauriRuntime } from '@/api/tauri';
 import { useConnectionsStore } from '@/stores/connections';
 import { useUiStore } from '@/stores/ui';
 
@@ -98,6 +98,18 @@ function setEngine(engine: EngineType) {
   if (!form.id) {
     form.port = engine === 'clickhouse' ? 8123 : 3306;
     form.username = engine === 'clickhouse' ? 'default' : 'root';
+  }
+}
+
+async function handleResetSshHostKey() {
+  const host = form.sshHost.trim();
+  const port = Number(form.sshPort) || 22;
+  if (!host) return;
+  try {
+    await apiResetSshHostKey(host, port);
+    ui.addToast(`已清除 ${host}:${port} 的已信任 SSH 指纹，下次连接将重新记录`, 'success', 2600);
+  } catch (err) {
+    ui.addToast(`重置 SSH 指纹失败: ${String(err)}`, 'error', 3000);
   }
 }
 
@@ -499,6 +511,19 @@ async function handleSave() {
                   class="w-full h-[28px] px-2 rounded border text-[11.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
                   style="background-color: var(--bg-surface); border-color: var(--border-subtle);"
                 />
+
+                <div class="flex items-center justify-between gap-2 pt-0.5 text-[10.5px] text-[var(--text-muted)]">
+                  <span>校验模式：~/.ssh/known_hosts + TOFU 指纹锁定</span>
+                  <button
+                    v-if="form.sshHost.trim()"
+                    type="button"
+                    class="inline-flex items-center gap-1 hover:text-[var(--accent)] transition-colors shrink-0"
+                    @click="handleResetSshHostKey"
+                  >
+                    <KeyRound class="w-3 h-3" />
+                    重置跳板机指纹 (TOFU)
+                  </button>
+                </div>
               </template>
             </div>
           </div>

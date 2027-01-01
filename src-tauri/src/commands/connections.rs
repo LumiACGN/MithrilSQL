@@ -186,3 +186,13 @@ pub async fn disconnect_all_connections(state: State<'_, AppState>) -> AppResult
     state.shutdown_all().await;
     Ok(())
 }
+
+#[tauri::command]
+pub async fn reset_ssh_host_key(
+    state: State<'_, AppState>,
+    host: String,
+    port: u16,
+) -> AppResult<()> {
+    let host_port = format!("{}:{}", host.trim().to_ascii_lowercase(), port);
+    state.sqlite.delete_ssh_host_fingerprint(&host_port)
+}

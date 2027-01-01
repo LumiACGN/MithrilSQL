@@ -122,6 +122,10 @@ export async function apiDisconnectAllConnections(): Promise<void> {
   return callLive('disconnect_all_connections', undefined, () => undefined);
 }
 
+export async function apiResetSshHostKey(host: string, port: number): Promise<void> {
+  return callLive('reset_ssh_host_key', { host, port }, () => undefined);
+}
+
 // ---------------------------------------------------------------------------
 // Metadata & Schema Cache (0ms SQLite snapshot + background refresh)
 // ---------------------------------------------------------------------------

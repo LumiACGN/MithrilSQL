@@ -141,6 +141,14 @@ impl SqliteStore {
                 database_name TEXT,
                 updated_at INTEGER NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS ssh_known_hosts (
+                host_port TEXT PRIMARY KEY,
+                algorithm TEXT NOT NULL,
+                fingerprint TEXT NOT NULL,
+                first_seen_at INTEGER NOT NULL,
+                last_seen_at INTEGER NOT NULL
+            );
             "#,
         )
         .map_err(|e| map_sqlite_err("init_schema", e))?;
@@ -591,6 +599,64 @@ impl SqliteStore {
         .map_err(|e| map_sqlite_err("delete_script_bindings", e))?;
         Ok(())
     }
+
+    // ---------------------------------------------------------------------
+    // SSH Known Hosts (TOFU Fingerprint Pinning)
+    // ---------------------------------------------------------------------
+
+    pub fn get_ssh_host_fingerprint(
+        &self,
+        host_port: &str,
+    ) -> AppResult<Option<(String, String)>> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| AppError::internal("SQLite mutex poisoned"))?;
+        conn.query_row(
+            "SELECT algorithm, fingerprint FROM ssh_known_hosts WHERE host_port = ?1",
+            params![host_port],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+        )
+        .optional()
+        .map_err(|e| map_sqlite_err("get_ssh_host_fingerprint", e))
+    }
+
+    pub fn upsert_ssh_host_fingerprint(
+        &self,
+        host_port: &str,
+        algorithm: &str,
+        fingerprint: &str,
+    ) -> AppResult<()> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| AppError::internal("SQLite mutex poisoned"))?;
+        let now = Utc::now().timestamp_millis();
+        conn.execute(
+            "INSERT INTO ssh_known_hosts (host_port, algorithm, fingerprint, first_seen_at, last_seen_at)
+             VALUES (?1, ?2, ?3, ?4, ?4)
+             ON CONFLICT(host_port) DO UPDATE SET
+                 algorithm = excluded.algorithm,
+                 fingerprint = excluded.fingerprint,
+                 last_seen_at = excluded.last_seen_at",
+            params![host_port, algorithm, fingerprint, now],
+        )
+        .map_err(|e| map_sqlite_err("upsert_ssh_host_fingerprint", e))?;
+        Ok(())
+    }
+
+    pub fn delete_ssh_host_fingerprint(&self, host_port: &str) -> AppResult<()> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| AppError::internal("SQLite mutex poisoned"))?;
+        conn.execute(
+            "DELETE FROM ssh_known_hosts WHERE host_port = ?1",
+            params![host_port],
+        )
+        .map_err(|e| map_sqlite_err("delete_ssh_host_fingerprint", e))?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -718,5 +784,40 @@ mod tests {
 
         store.remove_script_root("r1").unwrap();
         assert!(store.list_script_roots().unwrap().is_empty());
+    }
+
+    #[test]
+    fn ssh_known_hosts_roundtrip() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        assert!(store
+            .get_ssh_host_fingerprint("bastion.example.com:22")
+            .unwrap()
+            .is_none());
+
+        store
+            .upsert_ssh_host_fingerprint("bastion.example.com:22", "ssh-ed25519", "SHA256:abc123")
+            .unwrap();
+        let saved = store
+            .get_ssh_host_fingerprint("bastion.example.com:22")
+            .unwrap()
+            .unwrap();
+        assert_eq!(saved, ("ssh-ed25519".to_string(), "SHA256:abc123".to_string()));
+
+        store
+            .upsert_ssh_host_fingerprint("bastion.example.com:22", "ssh-ed25519", "SHA256:xyz789")
+            .unwrap();
+        let updated = store
+            .get_ssh_host_fingerprint("bastion.example.com:22")
+            .unwrap()
+            .unwrap();
+        assert_eq!(updated.1, "SHA256:xyz789");
+
+        store
+            .delete_ssh_host_fingerprint("bastion.example.com:22")
+            .unwrap();
+        assert!(store
+            .get_ssh_host_fingerprint("bastion.example.com:22")
+            .unwrap()
+            .is_none());
     }
 }

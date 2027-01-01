@@ -35,10 +35,11 @@ pub struct AppState {
 
 impl AppState {
     pub fn new(sqlite: SqliteStore, schema_cache: SchemaCacheStore) -> Self {
+        let sqlite = Arc::new(sqlite);
         Self {
-            sqlite: Arc::new(sqlite),
+            tunnel_provider: Arc::new(RusshTunnelProvider::new(Arc::clone(&sqlite))),
+            sqlite,
             schema_cache: Arc::new(schema_cache),
-            tunnel_provider: Arc::new(RusshTunnelProvider::new()),
             engines: RwLock::new(HashMap::new()),
             active_queries: Arc::new(RwLock::new(HashMap::new())),
             sys: Mutex::new(System::new()),
