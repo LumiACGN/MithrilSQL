@@ -46,6 +46,13 @@ pub async fn execute_query(
     state: State<'_, AppState>,
     req: ExecuteQueryRequest,
 ) -> AppResult<QueryResult> {
+    // Authoritative backend read-only enforcement (before acquiring engine / executing SQL)
+    if let Some(conn) = state.sqlite.get_connection(&req.connection_id)? {
+        if conn.read_only_guard {
+            crate::engines::guard::check_read_only_sql(&req.sql)?;
+        }
+    }
+
     let engine = state.get_or_create_engine(&req.connection_id).await?;
     let cancel_token = CancellationToken::new();
     let started = Instant::now();

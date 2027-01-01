@@ -19,7 +19,7 @@ import {
   isTauriRuntime,
 } from '@/api/tauri';
 import { createMockQueryResult } from '@/api/mockData';
-import { isDestructiveSql } from '@/utils/sqlStatement';
+import { READ_ONLY_BLOCKED_MSG, analyzeSqlRisk, checkReadOnlySql } from '@/utils/sqlSafety';
 import { useConnectionsStore } from './connections';
 import { useScriptsStore } from './scripts';
 import { useUiStore } from './ui';
@@ -924,6 +924,10 @@ ORDER BY total_gmv DESC;`;
         if (appErr?.code === 'cancelled') {
           tab.messages.unshift(makeMsg('warn', '查询已中止 · 已发送 KILL QUERY 释放服务端负载'));
           uiStore.addToast('查询已中止 (Esc)', 'warn', 1800);
+        } else if (appErr?.code === 'readOnlyBlocked') {
+          const msg = appErr.message || READ_ONLY_BLOCKED_MSG;
+          tab.messages.unshift(makeMsg('warn', `已拦截：${msg}`));
+          uiStore.addToast(msg, 'warn', 3600);
         } else {
           const msg = formatErr(err);
           tab.messages.unshift(makeMsg('error', `执行失败: ${msg}`));
@@ -938,18 +942,50 @@ ORDER BY total_gmv DESC;`;
       }
     };
 
-    if (conn && (conn.env === 'prod' || conn.readOnlyGuard) && isDestructiveSql(trimmed)) {
-      uiStore.requestConfirm({
-        title: `⚠️ 生产环境操作确认 (${conn.name})`,
-        message: '检测到写操作 / DDL 语句，确认要在此受保护实例上执行吗？',
-        detail: trimmed.slice(0, 260),
-        confirmLabel: '确认执行',
-        danger: true,
-        onConfirm: () => {
-          void runNow();
-        },
-      });
-      return;
+    // 1. Read-Only connection guard (instant frontend check; Rust enforces authoritatively)
+    if (conn?.readOnlyGuard) {
+      const check = checkReadOnlySql(trimmed);
+      if (!check.allowed) {
+        const msg = check.reason ?? READ_ONLY_BLOCKED_MSG;
+        tab.messages.unshift(makeMsg('warn', `只读保护已拦截：${msg}`));
+        uiStore.addToast(msg, 'warn', 3600);
+        return;
+      }
+    }
+
+    // 2. Smart risk confirmation shield for non-read-only connections
+    if (conn && !conn.readOnlyGuard) {
+      const risk = analyzeSqlRisk(trimmed, conn.env);
+      if (risk) {
+        const expectedTargets = Array.from(
+          new Set(
+            [risk.targetTable, targetDb]
+              .map((s) => (s ?? '').trim())
+              .filter((s) => s.length > 0),
+          ),
+        );
+        uiStore.requestConfirm({
+          title: risk.title,
+          message: risk.reasons.join('；'),
+          detail: trimmed,
+          confirmLabel: risk.requireTypedConfirm ? '确认强行执行' : '确认执行',
+          danger: risk.level !== 'medium',
+          riskMeta: {
+            level: risk.level,
+            connectionName: conn.name,
+            engine: conn.engine,
+            env: conn.env,
+            database: targetDb,
+            reasons: risk.reasons,
+            requireTypedConfirm: risk.requireTypedConfirm,
+            expectedTargets,
+          },
+          onConfirm: () => {
+            void runNow();
+          },
+        });
+        return;
+      }
     }
 
     await runNow();

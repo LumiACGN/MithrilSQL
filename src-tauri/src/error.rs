@@ -7,6 +7,7 @@ pub enum ErrorCode {
     ConnectionRefused,
     AuthFailed,
     Cancelled,
+    ReadOnlyBlocked,
     SqlError,
     Timeout,
     KeyringError,

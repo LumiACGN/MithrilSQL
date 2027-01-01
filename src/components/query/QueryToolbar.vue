@@ -8,6 +8,7 @@ import {
   Database,
   History,
   Loader2,
+  Lock,
   Play,
   Save,
   Search,
@@ -173,6 +174,15 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', handleOutsideCli
             {{ ENGINE_META[activeConn.engine].short }}
           </span>
           <span class="truncate">{{ activeConn?.name ?? '选择连接' }}</span>
+          <span
+            v-if="activeConn?.readOnlyGuard"
+            class="inline-flex items-center gap-0.5 text-[9px] font-mono-code font-semibold px-1 py-[0.5px] rounded shrink-0 border"
+            style="color: var(--env-bi); background-color: var(--env-bi-soft); border-color: var(--border-subtle);"
+            title="已开启只读保护"
+          >
+            <Lock class="w-2.5 h-2.5" />
+            RO
+          </span>
           <ChevronDown class="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
         </button>
 
@@ -220,6 +230,13 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', handleOutsideCli
                     }"
                   >
                     {{ ENV_META[conn.env].label }}
+                  </span>
+                  <span
+                    v-if="conn.readOnlyGuard"
+                    class="inline-flex items-center gap-0.5 text-[8.5px] font-mono-code font-semibold px-1 rounded shrink-0"
+                    style="color: var(--env-bi); background-color: var(--env-bi-soft);"
+                  >
+                    RO
                   </span>
                 </div>
                 <div class="text-[10.5px] font-mono-code text-[var(--text-muted)] truncate">
@@ -270,14 +287,23 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', handleOutsideCli
         </div>
       </div>
 
-      <!-- PROD Safety Pill -->
+      <!-- Read-Only / PROD Safety Pill -->
       <span
-        v-if="activeConn?.env === 'prod'"
+        v-if="activeConn?.readOnlyGuard"
+        class="hidden lg:inline-flex items-center gap-1 h-[22px] px-2 rounded text-[10.5px] font-medium shrink-0 border"
+        style="color: var(--env-bi); background-color: var(--env-bi-soft); border-color: var(--border-subtle);"
+        title="仅放行 SELECT / WITH / SHOW / DESC / EXPLAIN / USE"
+      >
+        <Lock class="w-3 h-3" />
+        只读保护 (RO)
+      </span>
+      <span
+        v-else-if="activeConn?.env === 'prod'"
         class="hidden lg:inline-flex items-center gap-1 h-[22px] px-2 rounded text-[10.5px] font-medium shrink-0"
         style="color: var(--env-prod); background-color: var(--env-prod-soft);"
       >
         <AlertTriangle class="w-3 h-3" />
-        生产实例 · 写操作受保护
+        生产实例 · 写操作二次确认
       </span>
     </div>
 

@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia';
 import { ref } from 'vue';
-import type { ConnectionConfig, EngineType } from '@/types/ipc';
+import type { ConnectionConfig, EngineType, EnvTag } from '@/types/ipc';
 
 export type ThemeMode = 'mithril' | 'dark' | 'light';
 export type SidebarMode = 'connections' | 'scripts';
@@ -11,6 +11,17 @@ export interface ToastItem {
   readonly level: 'info' | 'success' | 'warn' | 'error';
 }
 
+export interface ConfirmRiskMeta {
+  readonly level: 'critical' | 'high' | 'medium';
+  readonly connectionName: string;
+  readonly engine: EngineType;
+  readonly env: EnvTag;
+  readonly database: string;
+  readonly reasons: readonly string[];
+  readonly requireTypedConfirm: boolean;
+  readonly expectedTargets: readonly string[];
+}
+
 export interface ConfirmDialogState {
   open: boolean;
   title: string;
@@ -18,6 +29,7 @@ export interface ConfirmDialogState {
   detail: string;
   confirmLabel: string;
   danger: boolean;
+  riskMeta: ConfirmRiskMeta | null;
   onConfirm: (() => void) | null;
 }
 
@@ -71,6 +83,7 @@ export const useUiStore = defineStore('ui', () => {
     detail: '',
     confirmLabel: '确认执行',
     danger: false,
+    riskMeta: null,
     onConfirm: null,
   });
 
@@ -141,6 +154,7 @@ export const useUiStore = defineStore('ui', () => {
     detail?: string;
     confirmLabel?: string;
     danger?: boolean;
+    riskMeta?: ConfirmRiskMeta | null;
     onConfirm: () => void;
   }) {
     confirmDialog.value = {
@@ -150,6 +164,7 @@ export const useUiStore = defineStore('ui', () => {
       detail: opts.detail ?? '',
       confirmLabel: opts.confirmLabel ?? '确认',
       danger: opts.danger ?? true,
+      riskMeta: opts.riskMeta ?? null,
       onConfirm: opts.onConfirm,
     };
   }
@@ -163,6 +178,7 @@ export const useUiStore = defineStore('ui', () => {
       detail: '',
       confirmLabel: '确认',
       danger: false,
+      riskMeta: null,
       onConfirm: null,
     };
     if (runCallback && cb) {

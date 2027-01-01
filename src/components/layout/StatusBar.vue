@@ -65,6 +65,16 @@ const manaLevel = computed(() => {
         </span>
 
         <span
+          v-if="activeConn.readOnlyGuard"
+          class="inline-flex items-center gap-0.5 px-1.5 py-[0.5px] rounded text-[9.5px] font-mono-code font-semibold"
+          style="color: var(--env-bi); background-color: var(--env-bi-soft);"
+          title="连接已开启只读保护"
+        >
+          <Lock class="w-2.5 h-2.5" />
+          RO
+        </span>
+
+        <span
           v-if="activeConn.ssh?.enabled"
           class="hidden sm:inline-flex items-center gap-1 px-1.5 py-[0.5px] rounded text-[9.5px] font-mono-code text-[#a78bfa] bg-[#a78bfa]/12"
         >

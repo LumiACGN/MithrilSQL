@@ -161,6 +161,16 @@ function getVisibleTables(connId: string, dbName: string) {
         />
 
         <span
+          v-if="conn.readOnlyGuard"
+          class="inline-flex items-center gap-0.5 text-[9px] font-mono-code font-semibold px-1 py-[0.5px] rounded shrink-0 border group-hover:hidden"
+          style="color: var(--env-bi); background-color: var(--env-bi-soft); border-color: var(--border-subtle);"
+          title="已开启只读保护 (Read-Only)"
+        >
+          <Lock class="w-2.5 h-2.5" />
+          RO
+        </span>
+
+        <span
           class="text-[9px] font-mono-code font-semibold px-1 py-[0.5px] rounded shrink-0 group-hover:hidden"
           :style="{
             color: ENV_META[conn.env].colorVar,

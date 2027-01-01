@@ -193,7 +193,7 @@ function buildPayload(): SaveConnectionRequest {
     password: duck ? null : form.password || null,
     defaultDatabase: form.defaultDatabase.trim() || (duck ? 'main' : null),
     useTls: duck ? false : form.useTls,
-    readOnlyGuard: duck ? form.readOnlyGuard : form.readOnlyGuard || form.env === 'prod',
+    readOnlyGuard: form.readOnlyGuard,
     ssh:
       !duck && form.sshEnabled
         ? {
@@ -386,6 +386,26 @@ async function handleSave() {
             </div>
           </div>
 
+          <!-- Gentle PROD Read-Only Recommendation (user-controlled, never forced) -->
+          <div
+            v-if="form.env === 'prod' && !form.readOnlyGuard"
+            class="px-3 py-2 rounded-lg border flex items-center justify-between gap-2 text-[11.5px]"
+            style="background-color: var(--env-bi-soft); border-color: var(--border-subtle); color: var(--text-primary);"
+          >
+            <span class="flex items-center gap-1.5 min-w-0">
+              <Lock class="w-3.5 h-3.5 shrink-0" style="color: var(--env-bi);" />
+              <span class="truncate">生产环境建议开启「只读模式 (RO)」以防误写或删库</span>
+            </span>
+            <button
+              type="button"
+              class="px-2 py-0.5 rounded border text-[11px] font-medium shrink-0 hover:opacity-90"
+              style="background-color: var(--bg-surface); border-color: var(--env-bi); color: var(--env-bi);"
+              @click="form.readOnlyGuard = true"
+            >
+              开启只读
+            </button>
+          </div>
+
           <!-- DuckDB Local File / Memory Fields -->
           <template v-if="isDuckdb">
             <div class="space-y-1">
@@ -515,9 +535,15 @@ async function handleSave() {
                   <input v-model="form.useTls" type="checkbox" class="accent-[var(--accent)]" />
                   <span>TLS / HTTPS</span>
                 </label>
-                <label class="flex items-center gap-1.5 cursor-pointer text-[var(--text-secondary)]">
-                  <input v-model="form.readOnlyGuard" type="checkbox" class="accent-[var(--env-prod)]" />
-                  <span>写保护</span>
+                <label
+                  class="flex items-center gap-1.5 cursor-pointer text-[var(--text-secondary)]"
+                  title="开启后仅放行 SELECT / WITH / SHOW / DESC / EXPLAIN / USE"
+                >
+                  <input v-model="form.readOnlyGuard" type="checkbox" class="accent-[var(--env-bi)]" />
+                  <span class="inline-flex items-center gap-1">
+                    <Lock class="w-3 h-3" style="color: var(--env-bi);" />
+                    只读模式 (RO)
+                  </span>
                 </label>
               </div>
             </div>

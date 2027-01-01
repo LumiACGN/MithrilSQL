@@ -2,6 +2,7 @@ export type ErrorCode =
   | 'connectionRefused'
   | 'authFailed'
   | 'cancelled'
+  | 'readOnlyBlocked'
   | 'sqlError'
   | 'timeout'
   | 'keyringError'

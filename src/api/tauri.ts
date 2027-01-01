@@ -19,6 +19,7 @@ import type {
   TableRowCountResult,
   TableSchema,
 } from '@/types/ipc';
+import { READ_ONLY_BLOCKED_MSG, checkReadOnlySql } from '@/utils/sqlSafety';
 import {
   MOCK_CONNECTIONS,
   MOCK_DATABASES,
@@ -190,6 +191,16 @@ export async function apiRefreshSchemaCache(
 
 export async function apiExecuteQuery(req: ExecuteQueryRequest): Promise<QueryResult> {
   return callLive('execute_query', { req }, () => {
+    const conn = mockConnections.find((c) => c.id === req.connectionId);
+    if (conn?.readOnlyGuard && !checkReadOnlySql(req.sql).allowed) {
+      const err: AppError = {
+        code: 'readOnlyBlocked',
+        message: READ_ONLY_BLOCKED_MSG,
+        detail: null,
+      };
+      return Promise.reject(err);
+    }
+
     const isSlow = /--\s*slow/i.test(req.sql);
     const delayMs = isSlow ? 6000 : 180 + Math.floor(Math.random() * 140);
 
