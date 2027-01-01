@@ -1,10 +1,13 @@
 import { defineStore } from 'pinia';
 import { computed, ref } from 'vue';
+import { listen } from '@tauri-apps/api/event';
 import type { Update } from '@tauri-apps/plugin-updater';
-import type { DistributionMode } from '@/types/ipc';
+import type { AppError, DistributionMode } from '@/types/ipc';
 import {
+  apiCanPortableSelfUpdate,
   apiGetDistributionMode,
   apiGetIgnoredUpdateVersion,
+  apiInstallPortableUpdate,
   apiOpenReleaseUrl,
   apiSetIgnoredUpdateVersion,
   isTauriRuntime,
@@ -20,6 +23,14 @@ export type UpdaterStatus =
   | 'installing'
   | 'readyToRestart'
   | 'error';
+
+export type InstallPhase = 'downloading' | 'verifying' | 'installing';
+
+interface PortableUpdateProgressPayload {
+  phase: InstallPhase;
+  downloadedBytes: number;
+  totalBytes: number;
+}
 
 const RELEASES_PAGE_URL = 'https://github.com/LumiACGN/MithrilSQL/releases';
 
@@ -41,7 +52,10 @@ async function disposePendingUpdate() {
 export const useUpdaterStore = defineStore('updater', () => {
   const modalOpen = ref(false);
   const distributionMode = ref<DistributionMode>('portable');
+  const portableSelfUpdateSupported = ref(false);
+  const portableFallbackNotice = ref<string | null>(null);
   const status = ref<UpdaterStatus>('idle');
+  const installPhase = ref<InstallPhase>('downloading');
   const currentVersion = ref<string>(__APP_VERSION__);
   const availableVersion = ref<string | null>(null);
   const releaseDate = ref<string | null>(null);
@@ -75,6 +89,15 @@ export const useUpdaterStore = defineStore('updater', () => {
         distributionMode.value = await apiGetDistributionMode();
       } catch {
         distributionMode.value = 'portable';
+      }
+      if (distributionMode.value === 'portable') {
+        try {
+          portableSelfUpdateSupported.value = await apiCanPortableSelfUpdate();
+        } catch {
+          portableSelfUpdateSupported.value = false;
+        }
+      } else {
+        portableSelfUpdateSupported.value = false;
       }
       try {
         ignoredVersion.value = await apiGetIgnoredUpdateVersion();
@@ -147,10 +170,71 @@ export const useUpdaterStore = defineStore('updater', () => {
   }
 
   async function installUpdate() {
-    if (distributionMode.value !== 'installer' || !pendingUpdate) return;
+    const isPortable = distributionMode.value === 'portable';
+    if (isPortable) {
+      if (!portableSelfUpdateSupported.value || !availableVersion.value) return;
+      errorMessage.value = null;
+      portableFallbackNotice.value = null;
+      downloadedBytes.value = 0;
+      totalBytes.value = 0;
+      installPhase.value = 'downloading';
+      status.value = 'downloading';
+
+      let unlisten: (() => void) | null = null;
+      try {
+        // Flush active SQL drafts to AppData before swapping executable & restarting.
+        await useWorkspaceStore().flushWorkspaceDrafts();
+
+        unlisten = await listen<PortableUpdateProgressPayload>(
+          'portable-update:progress',
+          (event) => {
+            const payload = event.payload;
+            installPhase.value = payload.phase;
+            downloadedBytes.value = payload.downloadedBytes;
+            if (payload.totalBytes > 0) {
+              totalBytes.value = payload.totalBytes;
+            }
+            if (payload.phase === 'verifying' || payload.phase === 'installing') {
+              status.value = 'installing';
+            } else {
+              status.value = 'downloading';
+            }
+          },
+        );
+
+        await apiInstallPortableUpdate(availableVersion.value);
+        status.value = 'readyToRestart';
+      } catch (err) {
+        const appErr = err as Partial<AppError> | null;
+        if (appErr && typeof appErr === 'object' && appErr.code === 'notFound') {
+          // Target release lacks portable signature — downgrade gracefully to manual download.
+          portableSelfUpdateSupported.value = false;
+          portableFallbackNotice.value =
+            appErr.message || '当前版本未包含绿色版自动更新签名，请点击手动下载新版绿色包。';
+          status.value = 'available';
+        } else {
+          status.value = 'error';
+          const detail =
+            appErr && typeof appErr === 'object' && typeof appErr.message === 'string'
+              ? appErr.message
+              : err instanceof Error
+                ? err.message
+                : String(err);
+          errorMessage.value = `绿色版自动更新失败：${detail}`;
+        }
+      } finally {
+        if (unlisten) {
+          unlisten();
+        }
+      }
+      return;
+    }
+
+    if (!pendingUpdate) return;
     errorMessage.value = null;
     downloadedBytes.value = 0;
     totalBytes.value = 0;
+    installPhase.value = 'downloading';
     status.value = 'downloading';
 
     try {
@@ -164,6 +248,7 @@ export const useUpdaterStore = defineStore('updater', () => {
         } else if (event.event === 'Progress') {
           downloadedBytes.value += event.data.chunkLength;
         } else if (event.event === 'Finished') {
+          installPhase.value = 'installing';
           status.value = 'installing';
         }
       });
@@ -229,7 +314,10 @@ export const useUpdaterStore = defineStore('updater', () => {
   return {
     modalOpen,
     distributionMode,
+    portableSelfUpdateSupported,
+    portableFallbackNotice,
     status,
+    installPhase,
     currentVersion,
     availableVersion,
     releaseDate,

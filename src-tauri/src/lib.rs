@@ -23,8 +23,11 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .setup(|app| {
             #[cfg(desktop)]
-            app.handle()
-                .plugin(tauri_plugin_updater::Builder::new().build())?;
+            {
+                commands::portable_update::cleanup_stale_portable_backup();
+                app.handle()
+                    .plugin(tauri_plugin_updater::Builder::new().build())?;
+            }
 
             let app_data_dir = app
                 .path()
@@ -113,6 +116,9 @@ pub fn run() {
             commands::system::open_release_url,
             commands::system::get_ignored_update_version,
             commands::system::set_ignored_update_version,
+            // Portable One-Click Self-Updater
+            commands::portable_update::can_portable_self_update,
+            commands::portable_update::install_portable_update,
             // Mithril Transmuter Codec Engine
             commands::codec::codec_transform,
             // Streaming Export

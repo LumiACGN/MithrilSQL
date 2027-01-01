@@ -671,3 +671,11 @@ export async function apiGetIgnoredUpdateVersion(): Promise<string | null> {
 export async function apiSetIgnoredUpdateVersion(version: string | null): Promise<void> {
   return callLive('set_ignored_update_version', { version }, () => undefined);
 }
+
+export async function apiCanPortableSelfUpdate(): Promise<boolean> {
+  return callLive('can_portable_self_update', undefined, () => false);
+}
+
+export async function apiInstallPortableUpdate(targetVersion: string): Promise<void> {
+  return callLive('install_portable_update', { targetVersion }, () => undefined);
+}

@@ -22,9 +22,23 @@ const updater = useUpdaterStore();
 
 const noteBlocks = computed(() => parseReleaseNotes(updater.releaseNotes));
 const isPortable = computed(() => updater.distributionMode === 'portable');
+const canSelfUpdate = computed(() => !isPortable.value || updater.portableSelfUpdateSupported);
 const canDismiss = computed(
   () => updater.status !== 'downloading' && updater.status !== 'installing',
 );
+
+const progressLabel = computed(() => {
+  if (updater.status === 'readyToRestart') {
+    return '验签完成，正在重启应用...';
+  }
+  if (updater.installPhase === 'verifying') {
+    return '正在校验 minisign 签名...';
+  }
+  if (updater.status === 'installing' || updater.installPhase === 'installing') {
+    return isPortable.value ? '正在原子替换可执行文件并准备重启...' : '正在校验签名并安装更新...';
+  }
+  return isPortable.value ? '正在下载新版绿色包...' : '正在下载安装包...';
+});
 
 const progressDetail = computed(() => {
   if (updater.totalBytes > 0) {
@@ -221,26 +235,24 @@ function formatDate(raw: string | null): string {
               style="background-color: var(--accent-soft); border-color: var(--border-subtle); color: var(--text-primary);"
             >
               <Info class="w-3.5 h-3.5 shrink-0 mt-0.5" style="color: var(--accent);" />
-              <span>
-                当前为免安装绿色版：下载新版绿色包后替换 <code class="font-mono-code">mithrilsql.exe</code> 即可升级，<code class="font-mono-code">AppData</code> 中的连接配置、历史与 SQL 草稿会自动保留。
+              <span v-if="updater.portableFallbackNotice">
+                {{ updater.portableFallbackNotice }}；下载新版绿色包后替换 <code class="font-mono-code">mithrilsql.exe</code> 即可，<code class="font-mono-code">AppData</code> 中的配置会自动保留。
+              </span>
+              <span v-else-if="canSelfUpdate">
+                当前为免安装绿色版：点击「立即更新并重启」将自动下载、校验 <code class="font-mono-code">minisign</code> 签名并原地替换 <code class="font-mono-code">mithrilsql.exe</code>，<code class="font-mono-code">AppData</code> 配置与 SQL 草稿完整保留。
+              </span>
+              <span v-else>
+                当前目录暂不支持原地自动替换：下载新版绿色包后替换 <code class="font-mono-code">mithrilsql.exe</code> 即可升级，<code class="font-mono-code">AppData</code> 中的连接配置、历史与 SQL 草稿会自动保留。
               </span>
             </div>
 
-            <!-- Installer Download Progress -->
+            <!-- Download / Verify / Install Progress -->
             <div
               v-if="updater.status === 'downloading' || updater.status === 'installing' || updater.status === 'readyToRestart'"
               class="space-y-1.5"
             >
               <div class="flex items-center justify-between text-[11px] font-mono-code">
-                <span class="text-[var(--text-primary)]">
-                  {{
-                    updater.status === 'readyToRestart'
-                      ? '验签完成，正在重启应用...'
-                      : updater.status === 'installing'
-                        ? '正在校验签名并安装更新...'
-                        : '正在下载安装包...'
-                  }}
-                </span>
+                <span class="text-[var(--text-primary)]">{{ progressLabel }}</span>
                 <span style="color: var(--accent);">{{ progressDetail }}</span>
               </div>
               <div
@@ -288,7 +300,18 @@ function formatDate(raw: string | null): string {
             </button>
 
             <button
-              v-if="updater.status === 'available' && !isPortable"
+              v-if="updater.status === 'available' && isPortable && canSelfUpdate"
+              type="button"
+              class="h-[28px] px-2.5 rounded-md border text-[11.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] flex items-center gap-1"
+              style="background-color: var(--bg-surface); border-color: var(--border-subtle);"
+              @click="updater.openPortableDownload()"
+            >
+              <ExternalLink class="w-3 h-3" />
+              手动下载
+            </button>
+
+            <button
+              v-if="updater.status === 'available' && canSelfUpdate"
               type="button"
               class="btn-primary hud-chamfer h-[28px] px-3.5 text-[11.5px] font-semibold flex items-center gap-1.5"
               @click="updater.installUpdate()"
@@ -298,7 +321,7 @@ function formatDate(raw: string | null): string {
             </button>
 
             <button
-              v-else-if="updater.status === 'available' && isPortable"
+              v-else-if="updater.status === 'available' && !canSelfUpdate"
               type="button"
               class="btn-primary hud-chamfer h-[28px] px-3.5 text-[11.5px] font-semibold flex items-center gap-1.5"
               @click="updater.openPortableDownload()"
