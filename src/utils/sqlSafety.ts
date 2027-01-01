@@ -480,6 +480,25 @@ export function analyzeSqlRisk(sql: string, env: EnvTag): SqlRiskAssessment | nu
       continue;
     }
 
+    if (actionWord === 'EXPORT') {
+      const msg = '包含 EXPORT DATABASE 磁盘导出操作';
+      if (isProd) criticalReasons.push(msg);
+      else highReasons.push(msg);
+      continue;
+    }
+
+    if (actionWord === 'COPY') {
+      const hasTo = toks.some(
+        (t, idx) => idx > actionIdx && t.depth === 0 && t.kind === 'word' && t.value === 'TO',
+      );
+      if (hasTo) {
+        const msg = '包含 COPY ... TO 本地文件写入操作';
+        if (isProd) criticalReasons.push(msg);
+        else highReasons.push(msg);
+      }
+      continue;
+    }
+
     if (isProd && (actionWord === 'ALTER' || actionWord === 'INSERT' || actionWord === 'REPLACE' || actionWord === 'RENAME' || actionWord === 'CREATE')) {
       if (actionWord === 'ALTER' && !targetTable) {
         targetTable = readTableNameAfter(toks, actionIdx + 1);

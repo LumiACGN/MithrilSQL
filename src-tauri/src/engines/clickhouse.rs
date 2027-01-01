@@ -285,7 +285,7 @@ impl ClickHouseEngine {
 
         let columns: Vec<ColumnMeta> = names
             .into_iter()
-            .zip(types.into_iter())
+            .zip(types)
             .map(|(name, raw_type)| {
                 let (logical_type, nullable) = classify_clickhouse_type(&raw_type);
                 ColumnMeta {
@@ -306,6 +306,7 @@ impl ClickHouseEngine {
         Ok((columns, rows))
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn stream_query(
         &self,
         query_id: &str,
@@ -366,7 +367,7 @@ impl ClickHouseEngine {
                 let col_names = names.take().unwrap_or_default();
                 let meta: Vec<ColumnMeta> = col_names
                     .into_iter()
-                    .zip(raw_types.into_iter())
+                    .zip(raw_types)
                     .map(|(name, raw_type)| {
                         let (logical_type, nullable) = classify_clickhouse_type(&raw_type);
                         ColumnMeta {
@@ -1237,7 +1238,7 @@ impl DatabaseEngine for ClickHouseEngine {
                 let col_names = names.take().unwrap_or_default();
                 let columns: Vec<ColumnMeta> = col_names
                     .into_iter()
-                    .zip(raw_types.into_iter())
+                    .zip(raw_types)
                     .map(|(name, raw_type)| {
                         let (logical_type, nullable) = classify_clickhouse_type(&raw_type);
                         ColumnMeta {

@@ -301,6 +301,7 @@ impl MysqlEngine {
     /// Streams rows without rewriting SQL. Returns `(result, hit_row_cap, hit_hard_cap)`.
     /// When any mid-stream cut occurs (`hit_row_cap`, `hit_hard_cap`, `Cancelled`, or `Err`),
     /// the physical connection is destroyed rather than returned dirty to the pool.
+    #[allow(clippy::too_many_arguments)]
     async fn stream_query(
         &self,
         query_id: &str,

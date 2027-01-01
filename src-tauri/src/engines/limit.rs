@@ -54,9 +54,7 @@ fn tokenize_keywords(sql: &str) -> Vec<TopToken> {
             continue;
         }
         if in_single {
-            if b == b'\\' && i + 1 < len {
-                i += 2;
-            } else if b == b'\'' && next == b'\'' {
+            if (b == b'\\' && i + 1 < len) || (b == b'\'' && next == b'\'') {
                 i += 2;
             } else {
                 if b == b'\'' {
@@ -67,9 +65,7 @@ fn tokenize_keywords(sql: &str) -> Vec<TopToken> {
             continue;
         }
         if in_double {
-            if b == b'\\' && i + 1 < len {
-                i += 2;
-            } else if b == b'"' && next == b'"' {
+            if (b == b'\\' && i + 1 < len) || (b == b'"' && next == b'"') {
                 i += 2;
             } else {
                 if b == b'"' {

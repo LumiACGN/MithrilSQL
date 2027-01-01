@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { listen } from '@tauri-apps/api/event';
 import {
   AlertTriangle,
   Download,
@@ -269,7 +270,6 @@ async function startExport() {
 
   try {
     if (isTauriRuntime()) {
-      const { listen } = await import('@tauri-apps/api/event');
       unlistenProgress = await listen<ExportProgressEvent>('export:progress', (ev) => {
         if (ev.payload.exportId !== exportId) return;
         progressRows.value = ev.payload.rowsWritten;

@@ -52,16 +52,18 @@ pub fn run() {
                 }
             }
 
-            app.manage(AppState::new(sqlite, schema_cache));
+            let duckdb_temp_dir = app_local_data_dir.join("duckdb_tmp");
+            app.manage(AppState::new(sqlite, schema_cache, duckdb_temp_dir));
 
-            // Lightweight background idle connection & SSH tunnel reaper (15 min TTL)
+            // Lightweight background idle connection & SSH tunnel reaper
+            // (File DuckDB: 3 min TTL to release Windows locks; :memory: DuckDB: exempt; network: 15 min)
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let mut interval = tokio::time::interval(Duration::from_secs(60));
                 loop {
                     interval.tick().await;
                     let state = handle.state::<AppState>();
-                    let _ = state.reap_idle_engines(Duration::from_secs(900)).await;
+                    let _ = state.reap_idle_engines().await;
                 }
             });
 

@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -31,6 +31,7 @@ const MAX_RESULT_BYTES: usize = 64 * 1024 * 1024;
 
 pub struct DuckDbEngine {
     config: ConnectionConfig,
+    temp_dir: PathBuf,
     conn: Arc<Mutex<Option<Connection>>>,
     interrupts: Arc<Mutex<HashMap<String, Arc<InterruptHandle>>>>,
 }
@@ -333,27 +334,64 @@ fn format_value_ref(v: ValueRef<'_>) -> Option<String> {
     }
 }
 
-fn open_connection(config: &ConnectionConfig) -> AppResult<Connection> {
+fn build_duckdb_config(temp_dir: &Path, read_only: bool) -> AppResult<Config> {
+    let max_threads = std::thread::available_parallelism()
+        .map(|n| (n.get() / 2).clamp(2, 4))
+        .unwrap_or(2);
+    let mut cfg = Config::default()
+        .with("memory_limit", "512MB")
+        .map_err(|e| map_duck_err(e, false))?
+        .with("threads", max_threads.to_string())
+        .map_err(|e| map_duck_err(e, false))?
+        .with("autoinstall_known_extensions", "false")
+        .map_err(|e| map_duck_err(e, false))?
+        .with("autoload_known_extensions", "false")
+        .map_err(|e| map_duck_err(e, false))?;
+
+    if read_only {
+        cfg = cfg
+            .access_mode(AccessMode::ReadOnly)
+            .map_err(|e| map_duck_err(e, false))?;
+    } else {
+        let _ = std::fs::create_dir_all(temp_dir);
+        cfg = cfg
+            .with("temp_directory", temp_dir.to_string_lossy())
+            .map_err(|e| map_duck_err(e, false))?;
+    }
+    Ok(cfg)
+}
+
+fn open_connection(config: &ConnectionConfig, temp_dir: &Path) -> AppResult<Connection> {
     if is_in_memory_target(&config.host) {
-        return Connection::open_in_memory().map_err(|e| map_duck_err(e, false));
+        let flags = build_duckdb_config(temp_dir, false)?;
+        return Connection::open_in_memory_with_flags(flags).map_err(|e| map_duck_err(e, false));
     }
 
     let path = resolve_db_path(&config.host);
-    let mut flags = Config::default();
-    if config.read_only_guard && path.exists() {
-        flags = flags
-            .access_mode(AccessMode::ReadOnly)
-            .map_err(|e| map_duck_err(e, false))?;
+    if !path.is_absolute() {
+        return Err(AppError::new(
+            ErrorCode::FsError,
+            "DuckDB 文件路径必须为绝对路径，请通过文件选择器选择或使用 :memory:",
+        ));
     }
+    if config.read_only_guard && !path.exists() {
+        return Err(AppError::new(
+            ErrorCode::NotFound,
+            "只读模式下目标 DuckDB 文件不存在，不会自动创建新文件",
+        ));
+    }
+
+    let flags = build_duckdb_config(temp_dir, config.read_only_guard)?;
     Connection::open_with_flags(&path, flags).map_err(|e| map_duck_err(e, false))
 }
 
 fn ensure_conn<'a>(
     guard: &'a mut Option<Connection>,
     config: &ConnectionConfig,
+    temp_dir: &Path,
 ) -> AppResult<&'a Connection> {
     if guard.is_none() {
-        *guard = Some(open_connection(config)?);
+        *guard = Some(open_connection(config, temp_dir)?);
     }
     guard
         .as_ref()
@@ -386,8 +424,14 @@ fn synthesize_ddl(database: &str, table: &str, cols: &[ColumnSchema]) -> String 
 
 impl DuckDbEngine {
     pub fn new(config: ConnectionConfig) -> AppResult<Self> {
+        let default_tmp = std::env::temp_dir().join("mithrilsql_duckdb_tmp");
+        Self::new_with_temp_dir(config, default_tmp)
+    }
+
+    pub fn new_with_temp_dir(config: ConnectionConfig, temp_dir: PathBuf) -> AppResult<Self> {
         Ok(Self {
             config,
+            temp_dir,
             conn: Arc::new(Mutex::new(None)),
             interrupts: Arc::new(Mutex::new(HashMap::new())),
         })
@@ -398,13 +442,14 @@ impl DuckDbEngine {
 impl DatabaseEngine for DuckDbEngine {
     async fn test_connection(&self) -> AppResult<ConnectionTestResult> {
         let cfg = self.config.clone();
+        let temp_dir = self.temp_dir.clone();
         let conn_arc = Arc::clone(&self.conn);
         tokio::task::spawn_blocking(move || {
             let started = Instant::now();
             let mut guard = conn_arc
                 .lock()
                 .map_err(|_| AppError::internal("DuckDB connection mutex poisoned"))?;
-            let conn = ensure_conn(&mut guard, &cfg)?;
+            let conn = ensure_conn(&mut guard, &cfg, &temp_dir)?;
             let ver: String = conn
                 .query_row("SELECT version()", [], |r| r.get(0))
                 .map_err(|e| map_duck_err(e, false))?;
@@ -429,12 +474,13 @@ impl DatabaseEngine for DuckDbEngine {
 
     async fn list_databases(&self) -> AppResult<Vec<DatabaseInfo>> {
         let cfg = self.config.clone();
+        let temp_dir = self.temp_dir.clone();
         let conn_arc = Arc::clone(&self.conn);
         tokio::task::spawn_blocking(move || {
             let mut guard = conn_arc
                 .lock()
                 .map_err(|_| AppError::internal("DuckDB connection mutex poisoned"))?;
-            let conn = ensure_conn(&mut guard, &cfg)?;
+            let conn = ensure_conn(&mut guard, &cfg, &temp_dir)?;
             let sql = r#"
                 SELECT
                     s.schema_name,
@@ -484,11 +530,12 @@ impl DatabaseEngine for DuckDbEngine {
         } else {
             database.trim().to_string()
         };
+        let temp_dir = self.temp_dir.clone();
         tokio::task::spawn_blocking(move || {
             let mut guard = conn_arc
                 .lock()
                 .map_err(|_| AppError::internal("DuckDB connection mutex poisoned"))?;
-            let conn = ensure_conn(&mut guard, &cfg)?;
+            let conn = ensure_conn(&mut guard, &cfg, &temp_dir)?;
             let sql = r#"
                 SELECT
                     t.table_name,
@@ -548,12 +595,13 @@ impl DatabaseEngine for DuckDbEngine {
             database.trim().to_string()
         };
         let table_name = table.trim().to_string();
+        let temp_dir = self.temp_dir.clone();
 
         tokio::task::spawn_blocking(move || {
             let mut guard = conn_arc
                 .lock()
                 .map_err(|_| AppError::internal("DuckDB connection mutex poisoned"))?;
-            let conn = ensure_conn(&mut guard, &cfg)?;
+            let conn = ensure_conn(&mut guard, &cfg, &temp_dir)?;
 
             // 1. Primary / Unique constraints
             let mut pk_cols: Vec<String> = Vec::new();
@@ -729,12 +777,13 @@ impl DatabaseEngine for DuckDbEngine {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(ToOwned::to_owned);
+        let temp_dir = self.temp_dir.clone();
 
         tokio::task::spawn_blocking(move || {
             let mut guard = conn_arc
                 .lock()
                 .map_err(|_| AppError::internal("DuckDB connection mutex poisoned"))?;
-            let conn = ensure_conn(&mut guard, &cfg)?;
+            let conn = ensure_conn(&mut guard, &cfg, &temp_dir)?;
 
             let mut db_map: std::collections::BTreeMap<
                 String,
@@ -835,13 +884,14 @@ impl DatabaseEngine for DuckDbEngine {
         let exec_sql = policy.sql.clone();
         let applied_limit = policy.applied_limit;
         let fetch_limit = policy.fetch_limit;
+        let temp_dir = self.temp_dir.clone();
 
         tokio::task::spawn_blocking(move || {
             let started = Instant::now();
             let mut guard = conn_arc
                 .lock()
                 .map_err(|_| AppError::internal("DuckDB connection mutex poisoned"))?;
-            let conn = ensure_conn(&mut guard, &cfg)?;
+            let conn = ensure_conn(&mut guard, &cfg, &temp_dir)?;
 
             if cancel_token.is_cancelled() {
                 return Err(AppError::new(ErrorCode::Cancelled, "Query cancelled"));
@@ -1030,13 +1080,14 @@ impl DatabaseEngine for DuckDbEngine {
             .filter(|s| !s.is_empty())
             .map(ToOwned::to_owned);
         let sort_dir = req.sort_dir;
+        let temp_dir = self.temp_dir.clone();
 
         tokio::task::spawn_blocking(move || {
             let started = Instant::now();
             let mut guard = conn_arc
                 .lock()
                 .map_err(|_| AppError::internal("DuckDB connection mutex poisoned"))?;
-            let conn = ensure_conn(&mut guard, &cfg)?;
+            let conn = ensure_conn(&mut guard, &cfg, &temp_dir)?;
 
             let order_clause = if let Some(ref col) = sort_col_opt {
                 let exists: Option<i64> = conn
@@ -1206,13 +1257,14 @@ impl DatabaseEngine for DuckDbEngine {
         };
         let table = req.table.trim().to_string();
         let exact = req.exact;
+        let temp_dir = self.temp_dir.clone();
 
         tokio::task::spawn_blocking(move || {
             let started = Instant::now();
             let mut guard = conn_arc
                 .lock()
                 .map_err(|_| AppError::internal("DuckDB connection mutex poisoned"))?;
-            let conn = ensure_conn(&mut guard, &cfg)?;
+            let conn = ensure_conn(&mut guard, &cfg, &temp_dir)?;
 
             if !exact {
                 let est: Option<Option<i64>> = conn
@@ -1308,13 +1360,14 @@ impl DatabaseEngine for DuckDbEngine {
             database.trim().to_string()
         };
         let table = table.trim().to_string();
+        let temp_dir = self.temp_dir.clone();
 
         tokio::task::spawn_blocking(move || {
             let started = Instant::now();
             let mut guard = conn_arc
                 .lock()
                 .map_err(|_| AppError::internal("DuckDB connection mutex poisoned"))?;
-            let conn = ensure_conn(&mut guard, &cfg)?;
+            let conn = ensure_conn(&mut guard, &cfg, &temp_dir)?;
 
             let est_rows: Option<u64> = conn
                 .query_row(
@@ -1403,12 +1456,13 @@ impl DatabaseEngine for DuckDbEngine {
         let interrupts_arc = Arc::clone(&self.interrupts);
         let export_id = export_id.to_string();
         let source = source.clone();
+        let temp_dir = self.temp_dir.clone();
 
         tokio::task::spawn_blocking(move || {
             let mut guard = conn_arc
                 .lock()
                 .map_err(|_| AppError::internal("DuckDB connection mutex poisoned"))?;
-            let conn = ensure_conn(&mut guard, &cfg)?;
+            let conn = ensure_conn(&mut guard, &cfg, &temp_dir)?;
 
             if cancel_token.is_cancelled() {
                 return Err(AppError::new(ErrorCode::Cancelled, "Export cancelled"));
@@ -2048,5 +2102,48 @@ mod tests {
         let stats = engine.get_table_stats("main", "demo_stats").await.unwrap();
         assert_eq!(stats.engine, EngineType::Duckdb);
         assert_eq!(stats.approx_rows, Some(120));
+    }
+
+    #[tokio::test]
+    async fn duckdb_applies_memory_limit_threads_and_disables_extension_autoinstall() {
+        let engine = DuckDbEngine::new(make_cfg(":memory:", false)).unwrap();
+        let res = engine
+            .execute_query(
+                &exec_req(
+                    "SELECT current_setting('autoinstall_known_extensions') AS ai, \
+                     current_setting('autoload_known_extensions') AS al, \
+                     current_setting('memory_limit') AS mem, \
+                     current_setting('threads') AS th, \
+                     json_object('k', 1)::VARCHAR AS j",
+                    Some(10),
+                ),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        let row = &res.rows[0];
+        assert_eq!(row[0].as_deref(), Some("false"));
+        assert_eq!(row[1].as_deref(), Some("false"));
+        assert!(row[2].as_deref().unwrap_or("").contains("MiB"));
+        let threads: usize = row[3].as_deref().unwrap().parse().unwrap();
+        assert!((2..=4).contains(&threads));
+        assert!(row[4].as_deref().unwrap_or("").contains("\"k\":1"));
+    }
+
+    #[tokio::test]
+    async fn duckdb_rejects_relative_paths_and_readonly_nonexistent_file() {
+        let rel_engine = DuckDbEngine::new(make_cfg("relative_leak.duckdb", false)).unwrap();
+        let rel_err = rel_engine.test_connection().await.unwrap_err();
+        assert_eq!(rel_err.code, ErrorCode::FsError);
+
+        let missing = std::env::temp_dir().join(format!(
+            "mithrilsql_duck_missing_{}.duckdb",
+            uuid::Uuid::new_v4()
+        ));
+        let ro_engine =
+            DuckDbEngine::new(make_cfg(&missing.to_string_lossy(), true)).unwrap();
+        let ro_err = ro_engine.test_connection().await.unwrap_err();
+        assert_eq!(ro_err.code, ErrorCode::NotFound);
+        assert!(!missing.exists());
     }
 }

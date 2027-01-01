@@ -174,7 +174,7 @@ fn write_json_value<W: Write>(
         LogicalType::Boolean => match s.to_ascii_lowercase().as_str() {
             "true" | "1" => out.write_all(b"true"),
             "false" | "0" => out.write_all(b"false"),
-            _ => serde_json::to_writer(out, s).map_err(|e| io::Error::new(io::ErrorKind::Other, e)),
+            _ => serde_json::to_writer(out, s).map_err(io::Error::other),
         },
         LogicalType::Float => {
             if let Ok(f) = s.parse::<f64>() {
@@ -182,13 +182,13 @@ fn write_json_value<W: Write>(
                     return out.write_all(s.as_bytes());
                 }
             }
-            serde_json::to_writer(out, s).map_err(|e| io::Error::new(io::ErrorKind::Other, e))
+            serde_json::to_writer(out, s).map_err(io::Error::other)
         }
         LogicalType::Decimal => {
             if !preserve_big_numbers && is_valid_json_number(s) {
                 out.write_all(s.as_bytes())
             } else {
-                serde_json::to_writer(out, s).map_err(|e| io::Error::new(io::ErrorKind::Other, e))
+                serde_json::to_writer(out, s).map_err(io::Error::other)
             }
         }
         LogicalType::Integer | LogicalType::Unsigned => {
@@ -198,14 +198,14 @@ fn write_json_value<W: Write>(
                         return out.write_all(s.as_bytes());
                     }
                 }
-                serde_json::to_writer(out, s).map_err(|e| io::Error::new(io::ErrorKind::Other, e))
+                serde_json::to_writer(out, s).map_err(io::Error::other)
             } else if is_valid_json_number(s) {
                 out.write_all(s.as_bytes())
             } else {
-                serde_json::to_writer(out, s).map_err(|e| io::Error::new(io::ErrorKind::Other, e))
+                serde_json::to_writer(out, s).map_err(io::Error::other)
             }
         }
-        _ => serde_json::to_writer(out, s).map_err(|e| io::Error::new(io::ErrorKind::Other, e)),
+        _ => serde_json::to_writer(out, s).map_err(io::Error::other),
     }
 }
 
@@ -410,7 +410,7 @@ impl<W: Write> StreamingExporter<W> {
                         }
                     };
                     serde_json::to_writer(&mut self.out, key_name)
-                        .map_err(|e| map_io_err(io::Error::new(io::ErrorKind::Other, e)))?;
+                        .map_err(|e| map_io_err(io::Error::other(e)))?;
                     self.out.write_all(b":").map_err(map_io_err)?;
                     let val = cells.get(i).and_then(|c| c.as_deref());
                     write_json_value(

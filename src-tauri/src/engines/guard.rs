@@ -50,9 +50,7 @@ fn tokenize_statements(sql: &str) -> Vec<Vec<DepthToken>> {
             continue;
         }
         if in_single {
-            if b == b'\\' && i + 1 < len {
-                i += 2;
-            } else if b == b'\'' && next == b'\'' {
+            if (b == b'\\' && i + 1 < len) || (b == b'\'' && next == b'\'') {
                 i += 2;
             } else {
                 if b == b'\'' {
@@ -63,9 +61,7 @@ fn tokenize_statements(sql: &str) -> Vec<Vec<DepthToken>> {
             continue;
         }
         if in_double {
-            if b == b'\\' && i + 1 < len {
-                i += 2;
-            } else if b == b'"' && next == b'"' {
+            if (b == b'\\' && i + 1 < len) || (b == b'"' && next == b'"') {
                 i += 2;
             } else {
                 if b == b'"' {
@@ -253,12 +249,11 @@ pub fn check_read_only_sql(sql: &str) -> Result<(), AppError> {
                     return Err(read_only_error());
                 }
             }
-            "EXPLAIN" => {
+            "EXPLAIN"
                 if tokens.get(1).map(|t| t.word.as_str()) == Some("ANALYZE")
-                    && contains_write_keyword(&tokens[1..])
-                {
-                    return Err(read_only_error());
-                }
+                    && contains_write_keyword(&tokens[1..]) =>
+            {
+                return Err(read_only_error());
             }
             _ => {}
         }

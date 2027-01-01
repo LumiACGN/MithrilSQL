@@ -97,4 +97,14 @@ describe('sqlSafety — dangerous SQL risk scanner', () => {
     expect(prodAlter.targetTable).toBe('orders');
     expect(analyzeSqlRisk('ALTER TABLE orders ADD COLUMN note VARCHAR(64)', 'dev')).toBeNull();
   });
+
+  it('flags DuckDB COPY ... TO and EXPORT DATABASE operations', () => {
+    const copyDev = analyzeSqlRisk("COPY (SELECT * FROM events) TO '/tmp/out.parquet'", 'dev')!;
+    expect(copyDev.level).toBe('high');
+    const copyProd = analyzeSqlRisk("COPY events TO '/tmp/out.csv'", 'prod')!;
+    expect(copyProd.level).toBe('critical');
+    const expDev = analyzeSqlRisk("EXPORT DATABASE '/tmp/backup'", 'dev')!;
+    expect(expDev.level).toBe('high');
+    expect(analyzeSqlRisk("COPY events FROM '/tmp/in.csv'", 'dev')).toBeNull();
+  });
 });

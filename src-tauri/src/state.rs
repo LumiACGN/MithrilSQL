@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -20,6 +21,7 @@ pub struct ActiveQueryEntry {
 struct CachedEngine {
     engine: Arc<dyn DatabaseEngine>,
     tunnel_id: Option<String>,
+    idle_ttl: Option<Duration>,
     last_used: Mutex<Instant>,
 }
 
@@ -27,6 +29,7 @@ struct CachedEngine {
 pub struct AppState {
     pub sqlite: Arc<SqliteStore>,
     pub schema_cache: Arc<SchemaCacheStore>,
+    pub duckdb_temp_dir: PathBuf,
     pub tunnel_provider: Arc<RusshTunnelProvider>,
     engines: RwLock<HashMap<String, CachedEngine>>,
     pub active_queries: Arc<RwLock<HashMap<String, ActiveQueryEntry>>>,
@@ -34,26 +37,50 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub fn new(sqlite: SqliteStore, schema_cache: SchemaCacheStore) -> Self {
+    pub fn new(
+        sqlite: SqliteStore,
+        schema_cache: SchemaCacheStore,
+        duckdb_temp_dir: PathBuf,
+    ) -> Self {
         let sqlite = Arc::new(sqlite);
         Self {
             tunnel_provider: Arc::new(RusshTunnelProvider::new(Arc::clone(&sqlite))),
             sqlite,
             schema_cache: Arc::new(schema_cache),
+            duckdb_temp_dir,
             engines: RwLock::new(HashMap::new()),
             active_queries: Arc::new(RwLock::new(HashMap::new())),
             sys: Mutex::new(System::new()),
         }
     }
 
+    fn idle_ttl_for(config: &ConnectionConfig) -> Option<Duration> {
+        if config.engine == EngineType::Duckdb {
+            let trimmed = config.host.trim();
+            if trimmed.is_empty() || trimmed.eq_ignore_ascii_case(":memory:") {
+                // Keep :memory: connections alive so user's temp tables aren't silently wiped.
+                None
+            } else {
+                // Release file-backed DuckDB handles promptly on Windows (3 min idle).
+                Some(Duration::from_secs(180))
+            }
+        } else {
+            Some(Duration::from_secs(900))
+        }
+    }
+
     pub fn build_engine(
+        &self,
         config: ConnectionConfig,
         password: Option<String>,
     ) -> AppResult<Arc<dyn DatabaseEngine>> {
         match config.engine {
             EngineType::Mysql => Ok(Arc::new(MysqlEngine::new(config, password)?)),
             EngineType::Clickhouse => Ok(Arc::new(ClickHouseEngine::new(config, password)?)),
-            EngineType::Duckdb => Ok(Arc::new(DuckDbEngine::new(config)?)),
+            EngineType::Duckdb => Ok(Arc::new(DuckDbEngine::new_with_temp_dir(
+                config,
+                self.duckdb_temp_dir.clone(),
+            )?)),
         }
     }
 
@@ -98,7 +125,8 @@ impl AppState {
             }
         }
 
-        let engine = match Self::build_engine(effective_cfg, password) {
+        let idle_ttl = Self::idle_ttl_for(&config);
+        let engine = match self.build_engine(effective_cfg, password) {
             Ok(eng) => eng,
             Err(err) => {
                 if let Some(tid) = tunnel_id {
@@ -127,6 +155,7 @@ impl AppState {
             CachedEngine {
                 engine: Arc::clone(&engine),
                 tunnel_id,
+                idle_ttl,
                 last_used: Mutex::new(Instant::now()),
             },
         );
@@ -146,9 +175,9 @@ impl AppState {
         }
     }
 
-    /// Evicts cached engine pools & SSH tunnels idle longer than `max_idle`
-    /// that do not currently have an executing query.
-    pub async fn reap_idle_engines(&self, max_idle: Duration) -> usize {
+    /// Evicts cached engine pools & SSH tunnels that exceed their per-engine idle TTL
+    /// and do not currently have an executing query. `:memory:` DuckDB is exempt.
+    pub async fn reap_idle_engines(&self) -> usize {
         let active_conns: std::collections::HashSet<String> = {
             let aq = self.active_queries.read().await;
             aq.values().map(|e| e.connection_id.clone()).collect()
@@ -161,6 +190,9 @@ impl AppState {
                     if active_conns.contains(*id) {
                         return false;
                     }
+                    let Some(max_idle) = entry.idle_ttl else {
+                        return false;
+                    };
                     entry
                         .last_used
                         .lock()

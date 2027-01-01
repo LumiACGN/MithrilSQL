@@ -291,10 +291,13 @@ fn collect_mysql_json_node(
             // Propagate filesort / temporary flags only within the current block wrapper.
             let propagate = if matches!(
                 key,
-                "ordering_operation" | "grouping_operation" | "duplicates_removal" | "nested_loop" | "table"
+                "query_block"
+                    | "ordering_operation"
+                    | "grouping_operation"
+                    | "duplicates_removal"
+                    | "nested_loop"
+                    | "table"
             ) {
-                &local_extra[..]
-            } else if key == "query_block" {
                 &local_extra[..]
             } else {
                 &[]

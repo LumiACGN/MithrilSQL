@@ -112,7 +112,7 @@ pub async fn test_connection(
     let mut target_port = req.port;
     let mut temp_tunnel_id: Option<String> = None;
 
-    if req.engine != crate::models::EngineType::Duckdb {
+    if req.engine.supports_ssh_tunnel() {
         if let Some(ssh_cfg) = req.ssh.as_ref().filter(|s| s.enabled) {
             let ssh_secret = if let Some(ref s) = req.ssh_secret {
                 if !s.is_empty() {
@@ -158,7 +158,7 @@ pub async fn test_connection(
         sort_order: 0,
     };
 
-    let res = match AppState::build_engine(temp_cfg, password) {
+    let res = match state.build_engine(temp_cfg, password) {
         Ok(engine) => {
             let test_res = engine.test_connection().await;
             let _ = engine.disconnect().await;
