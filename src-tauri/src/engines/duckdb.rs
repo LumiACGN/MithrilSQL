@@ -11,16 +11,18 @@ use duckdb::{AccessMode, Config, Connection, Error as DuckError, InterruptHandle
 use serde_json::{Map as JsonMap, Value as JsonValue};
 use tokio_util::sync::CancellationToken;
 
+use crate::engines::explain::validate_explainable_sql;
 use crate::engines::limit::resolve_limit_policy;
 use crate::engines::DatabaseEngine;
 use crate::error::{AppError, AppResult, ErrorCode};
 use crate::export::ExportSink;
 use crate::models::{
     BrowseTableRequest, CachedColumnSnapshot, CachedDatabaseSnapshot, CachedTableSnapshot,
-    ColumnMeta, ColumnSchema, ConnectionConfig, ConnectionTestResult, DatabaseInfo,
-    EstimateTableRowsRequest, ExecuteQueryRequest, ExportSource, IndexSchema, LogicalType,
-    QueryResult, QueryResultKind, QueryStats, SchemaCacheSnapshot, TableBrowseResult, TableInfo,
-    TableRowCountResult, TableSchema,
+    ColumnMeta, ColumnSchema, ConnectionConfig, ConnectionTestResult, DatabaseInfo, EngineType,
+    EstimateTableRowsRequest, ExecuteQueryRequest, ExplainQueryRequest, ExplainResult,
+    ExportSource, IndexSchema, LogicalType, QueryResult, QueryResultKind, QueryStats,
+    SchemaCacheSnapshot, TableBrowseResult, TableInfo, TableRowCountResult, TableSchema,
+    TableStats,
 };
 use crate::tunnel::ssh::expand_tilde;
 
@@ -1249,6 +1251,126 @@ impl DatabaseEngine for DuckDbEngine {
         .map_err(|e| AppError::internal(format!("DuckDB task join error: {e}")))?
     }
 
+    async fn explain_query(
+        &self,
+        req: &ExplainQueryRequest,
+        cancel_token: CancellationToken,
+    ) -> AppResult<ExplainResult> {
+        let clean_sql = validate_explainable_sql(&req.sql)?;
+        let started = Instant::now();
+        let explain_sql = format!("EXPLAIN {clean_sql}");
+        let res = self
+            .execute_query(
+                &ExecuteQueryRequest {
+                    query_id: req.query_id.clone(),
+                    connection_id: req.connection_id.clone(),
+                    database: req.database.clone(),
+                    sql: explain_sql.clone(),
+                    limit: None,
+                },
+                cancel_token,
+            )
+            .await?;
+
+        let plan_text = res
+            .rows
+            .iter()
+            .map(|r| {
+                r.iter()
+                    .filter_map(|c| c.as_deref())
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            })
+            .collect::<Vec<_>>()
+            .join("\n\n");
+
+        Ok(ExplainResult {
+            query_id: req.query_id.clone(),
+            engine: EngineType::Duckdb,
+            elapsed_ms: started.elapsed().as_millis() as u64,
+            format: "duckdb_plan".to_string(),
+            warnings: Vec::new(),
+            positives: Vec::new(),
+            mysql_steps: Vec::new(),
+            clickhouse_estimate: None,
+            plan_text: Some(plan_text.clone()),
+            raw_text: plan_text,
+            executed_sql: explain_sql,
+        })
+    }
+
+    async fn get_table_stats(&self, database: &str, table: &str) -> AppResult<TableStats> {
+        let cfg = self.config.clone();
+        let conn_arc = Arc::clone(&self.conn);
+        let schema = if database.trim().is_empty() {
+            "main".to_string()
+        } else {
+            database.trim().to_string()
+        };
+        let table = table.trim().to_string();
+
+        tokio::task::spawn_blocking(move || {
+            let started = Instant::now();
+            let mut guard = conn_arc
+                .lock()
+                .map_err(|_| AppError::internal("DuckDB connection mutex poisoned"))?;
+            let conn = ensure_conn(&mut guard, &cfg)?;
+
+            let est_rows: Option<u64> = conn
+                .query_row(
+                    "SELECT estimated_size FROM duckdb_tables()
+                     WHERE database_name = current_catalog() AND schema_name = ?1 AND table_name = ?2
+                     LIMIT 1",
+                    [&schema, &table],
+                    |r| r.get::<_, Option<i64>>(0),
+                )
+                .ok()
+                .flatten()
+                .map(|n| n.max(0) as u64);
+
+            let table_engine = if est_rows.is_some() {
+                Some("DuckDB Table".to_string())
+            } else {
+                Some("DuckDB View".to_string())
+            };
+
+            let comment: Option<String> = conn
+                .query_row(
+                    "SELECT comment FROM duckdb_tables()
+                     WHERE database_name = current_catalog() AND schema_name = ?1 AND table_name = ?2
+                     LIMIT 1",
+                    [&schema, &table],
+                    |r| r.get::<_, Option<String>>(0),
+                )
+                .ok()
+                .flatten()
+                .filter(|s| !s.is_empty());
+
+            Ok(TableStats {
+                engine: EngineType::Duckdb,
+                database: schema,
+                table,
+                table_engine,
+                approx_rows: est_rows,
+                exact_rows: None,
+                data_bytes: None,
+                index_bytes: None,
+                total_bytes: None,
+                compressed_bytes: None,
+                uncompressed_bytes: None,
+                compression_ratio: None,
+                active_parts: None,
+                charset_or_collation: None,
+                partition_by: None,
+                order_by: None,
+                comment,
+                elapsed_ms: started.elapsed().as_millis() as u64,
+            })
+        })
+        .await
+        .map_err(|e| AppError::internal(format!("DuckDB stats task join error: {e}")))?
+    }
+
     async fn export_stream(
         &self,
         export_id: &str,
@@ -1874,5 +1996,37 @@ mod tests {
         sink.lock().unwrap().abort_and_close();
         drop(sink);
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn explain_and_table_stats_work_on_duckdb() {
+        let engine = DuckDbEngine::new(make_cfg(":memory:", false)).unwrap();
+        engine
+            .execute_query(
+                &exec_req("CREATE TABLE demo_stats AS SELECT range AS id FROM range(120)", None),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+
+        let plan = engine
+            .explain_query(
+                &ExplainQueryRequest {
+                    query_id: uuid::Uuid::new_v4().to_string(),
+                    connection_id: "duck-test".to_string(),
+                    database: Some("main".to_string()),
+                    sql: "SELECT * FROM demo_stats WHERE id > 10".to_string(),
+                },
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(plan.engine, EngineType::Duckdb);
+        assert_eq!(plan.format, "duckdb_plan");
+        assert!(!plan.raw_text.is_empty());
+
+        let stats = engine.get_table_stats("main", "demo_stats").await.unwrap();
+        assert_eq!(stats.engine, EngineType::Duckdb);
+        assert_eq!(stats.approx_rows, Some(120));
     }
 }

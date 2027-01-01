@@ -118,6 +118,24 @@ const allItems = computed<PaletteItem[]>(() => {
       },
     },
     {
+      id: 'cmd-clear-drafts',
+      group: 'command',
+      groupLabel: '命令',
+      label: '清空本地历史与 SQL 草稿',
+      hint: 'Privacy',
+      action: () => {
+        ui.requestConfirm({
+          title: '清空本地历史与草稿',
+          message: '将清空 AppData 中的所有 SQL 执行历史与自动保存的草稿 Tab。已保存的连接配置与系统密钥链密码会完整保留。',
+          confirmLabel: '确认清空',
+          danger: true,
+          onConfirm: () => {
+            void workspace.clearLocalHistoryAndDrafts();
+          },
+        });
+      },
+    },
+    {
       id: 'cmd-transmuter',
       group: 'command',
       groupLabel: '命令',

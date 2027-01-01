@@ -1,5 +1,6 @@
 pub mod clickhouse;
 pub mod duckdb;
+pub mod explain;
 pub mod guard;
 pub mod limit;
 pub mod mysql;
@@ -13,8 +14,9 @@ use crate::error::AppResult;
 use crate::export::ExportSink;
 use crate::models::{
     BrowseTableRequest, ConnectionTestResult, DatabaseInfo, EstimateTableRowsRequest,
-    ExecuteQueryRequest, ExportSource, QueryResult, SchemaCacheSnapshot, TableBrowseResult,
-    TableInfo, TableRowCountResult, TableSchema,
+    ExecuteQueryRequest, ExplainQueryRequest, ExplainResult, ExportSource, QueryResult,
+    SchemaCacheSnapshot, TableBrowseResult, TableInfo, TableRowCountResult, TableSchema,
+    TableStats,
 };
 
 pub use clickhouse::ClickHouseEngine;
@@ -48,6 +50,12 @@ pub trait DatabaseEngine: Send + Sync {
         &self,
         req: &EstimateTableRowsRequest,
     ) -> AppResult<TableRowCountResult>;
+    async fn explain_query(
+        &self,
+        req: &ExplainQueryRequest,
+        cancel_token: CancellationToken,
+    ) -> AppResult<ExplainResult>;
+    async fn get_table_stats(&self, database: &str, table: &str) -> AppResult<TableStats>;
     async fn export_stream(
         &self,
         export_id: &str,

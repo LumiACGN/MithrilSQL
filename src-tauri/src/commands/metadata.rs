@@ -1,7 +1,7 @@
 use tauri::{AppHandle, Emitter, State};
 
 use crate::error::AppResult;
-use crate::models::{DatabaseInfo, SchemaCacheSnapshot, TableInfo, TableSchema};
+use crate::models::{DatabaseInfo, SchemaCacheSnapshot, TableInfo, TableSchema, TableStats};
 use crate::state::AppState;
 
 #[tauri::command]
@@ -34,6 +34,17 @@ pub async fn get_table_schema(
 ) -> AppResult<TableSchema> {
     let engine = state.get_or_create_engine(&connection_id).await?;
     engine.get_table_schema(&database, &table).await
+}
+
+#[tauri::command]
+pub async fn get_table_stats(
+    state: State<'_, AppState>,
+    connection_id: String,
+    database: String,
+    table: String,
+) -> AppResult<TableStats> {
+    let engine = state.get_or_create_engine(&connection_id).await?;
+    engine.get_table_stats(&database, &table).await
 }
 
 #[tauri::command]

@@ -10,8 +10,8 @@ use uuid::Uuid;
 
 use crate::error::{AppResult, ErrorCode};
 use crate::models::{
-    BrowseTableRequest, EstimateTableRowsRequest, ExecuteQueryRequest, QueryHistoryEntry,
-    QueryResult, TableBrowseResult, TableRowCountResult,
+    BrowseTableRequest, EstimateTableRowsRequest, ExecuteQueryRequest, ExplainQueryRequest,
+    ExplainResult, QueryHistoryEntry, QueryResult, TableBrowseResult, TableRowCountResult,
 };
 use crate::state::{ActiveQueryEntry, AppState};
 
@@ -148,6 +148,40 @@ pub async fn estimate_table_rows(
 ) -> AppResult<TableRowCountResult> {
     let engine = state.get_or_create_engine(&req.connection_id).await?;
     engine.estimate_table_rows(&req).await
+}
+
+#[tauri::command]
+pub async fn explain_query(
+    state: State<'_, AppState>,
+    req: ExplainQueryRequest,
+) -> AppResult<ExplainResult> {
+    let engine = state.get_or_create_engine(&req.connection_id).await?;
+    let cancel_token = CancellationToken::new();
+
+    {
+        let mut map = state.active_queries.write().await;
+        map.insert(
+            req.query_id.clone(),
+            ActiveQueryEntry {
+                connection_id: req.connection_id.clone(),
+                cancel_token: cancel_token.clone(),
+            },
+        );
+    }
+    let mut query_guard = ActiveQueryGuard {
+        map: Arc::clone(&state.active_queries),
+        query_id: Some(req.query_id.clone()),
+    };
+
+    let outcome = engine.explain_query(&req, cancel_token).await;
+
+    {
+        let mut map = state.active_queries.write().await;
+        map.remove(&req.query_id);
+    }
+    query_guard.disarm();
+
+    outcome
 }
 
 #[tauri::command]

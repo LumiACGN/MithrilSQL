@@ -11,14 +11,17 @@ import {
   Sparkles,
   Square,
   Sun,
+  Trash2,
   X,
 } from 'lucide-vue-next';
 import { isTauriRuntime } from '@/api/tauri';
 import { useTransmuterStore } from '@/stores/transmuter';
 import { useUiStore, type ThemeMode } from '@/stores/ui';
+import { useWorkspaceStore } from '@/stores/workspace';
 
 const ui = useUiStore();
 const transmuter = useTransmuterStore();
+const workspace = useWorkspaceStore();
 const appVersion = __APP_VERSION__;
 const isMaximized = ref(false);
 const themeMenuOpen = ref(false);
@@ -80,6 +83,19 @@ async function closeWindow() {
 function selectTheme(mode: ThemeMode) {
   ui.applyTheme(mode);
   themeMenuOpen.value = false;
+}
+
+function confirmClearLocalData() {
+  themeMenuOpen.value = false;
+  ui.requestConfirm({
+    title: '清空本地历史与草稿',
+    message: '将清空 AppData 中的所有 SQL 执行历史与自动保存的草稿 Tab。已保存的连接配置与系统密钥链密码会完整保留。',
+    confirmLabel: '确认清空',
+    danger: true,
+    onConfirm: () => {
+      void workspace.clearLocalHistoryAndDrafts();
+    },
+  });
 }
 
 function handleOutside(e: MouseEvent) {
@@ -286,6 +302,20 @@ onBeforeUnmount(() => {
                 :style="{ backgroundColor: !ui.decorEnabled ? 'var(--accent)' : 'var(--text-muted)' }"
               ></span>
             </span>
+          </button>
+
+          <div class="my-1.5 h-[1px]" style="background-color: var(--border-subtle);"></div>
+
+          <button
+            type="button"
+            class="w-full px-2 py-1.5 rounded-md flex items-center gap-2 text-left transition-colors hover:bg-[var(--env-prod-soft)] text-[var(--text-secondary)] hover:text-[var(--env-prod)]"
+            @click="confirmClearLocalData"
+          >
+            <Trash2 class="w-3.5 h-3.5 shrink-0" />
+            <div class="min-w-0">
+              <div class="text-[11.5px] font-medium">清空本地历史与草稿</div>
+              <div class="text-[10px] opacity-80">保留连接配置与密钥链密码</div>
+            </div>
           </button>
         </div>
       </div>

@@ -75,12 +75,14 @@ pub fn run() {
             commands::metadata::list_databases,
             commands::metadata::list_tables,
             commands::metadata::get_table_schema,
+            commands::metadata::get_table_stats,
             commands::metadata::get_schema_cache_snapshot,
             commands::metadata::refresh_schema_cache,
             // SQL Execution & Cancellation
             commands::query::execute_query,
             commands::query::browse_table_data,
             commands::query::estimate_table_rows,
+            commands::query::explain_query,
             commands::query::cancel_query,
             // Local .sql Scripts
             commands::scripts::list_script_roots,
@@ -96,6 +98,9 @@ pub fn run() {
             // History & System
             commands::system::list_query_history,
             commands::system::clear_query_history,
+            commands::system::load_workspace_drafts,
+            commands::system::save_workspace_drafts,
+            commands::system::clear_local_history_and_drafts,
             commands::system::get_process_memory_mb,
             // Mithril Transmuter Codec Engine
             commands::codec::codec_transform,

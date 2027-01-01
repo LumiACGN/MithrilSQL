@@ -10,6 +10,7 @@ import {
   Loader2,
   Lock,
   Play,
+  Route,
   Save,
   Search,
   Square,
@@ -22,6 +23,7 @@ import { useWorkspaceStore } from '@/stores/workspace';
 
 const emit = defineEmits<{
   run: [];
+  explain: [];
   format: [];
 }>();
 
@@ -151,6 +153,20 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', handleOutsideCli
           <span>运行</span>
           <span class="hidden md:inline font-mono-code text-[10px] opacity-85">Ctrl+Enter</span>
         </template>
+      </button>
+
+      <!-- Compact EXPLAIN Trigger -->
+      <button
+        v-if="tab.mode === 'sql'"
+        type="button"
+        :disabled="tab.isRunning"
+        title="分析当前语句执行计划 (Ctrl+Shift+E)"
+        class="h-[26px] px-2 rounded-md border flex items-center gap-1 text-[11.5px] font-medium transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] text-[var(--text-secondary)] shrink-0 disabled:opacity-45"
+        style="background-color: var(--bg-elevated); border-color: var(--border-subtle);"
+        @click="emit('explain')"
+      >
+        <Route class="w-3 h-3 shrink-0" :stroke-width="1.9" />
+        <span class="font-mono-code text-[10.5px]">EXPLAIN</span>
       </button>
 
       <div class="w-[1px] h-4 mx-0.5 shrink-0" style="background-color: var(--border-subtle);"></div>

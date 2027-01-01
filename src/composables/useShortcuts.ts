@@ -44,6 +44,18 @@ export function useShortcuts() {
       return;
     }
 
+    if (mod && e.shiftKey && key === 'e') {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('.cm-editor')) return;
+      const qTab = workspace.activeQueryTab;
+      if (qTab && qTab.mode === 'sql') {
+        e.preventDefault();
+        const stmt = extractStatementAtCursor(qTab.sql, 0, 0) || qTab.sql;
+        void workspace.explainQuery(qTab.id, stmt);
+      }
+      return;
+    }
+
     if (mod && e.shiftKey && key === 't') {
       e.preventDefault();
       transmuter.toggleTransmuter();

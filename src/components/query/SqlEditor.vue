@@ -53,6 +53,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   'update:modelValue': [value: string];
   execute: [statementSql: string];
+  explain: [statementSql: string];
   cursorChange: [pos: { line: number; col: number }];
 }>();
 
@@ -174,6 +175,14 @@ function runCursorStatement() {
   return true;
 }
 
+function explainCursorStatement() {
+  if (!view) return false;
+  const sel = view.state.selection.main;
+  const range = getStatementRange(view.state.doc.toString(), sel.from, sel.to);
+  emit('explain', range?.text ?? view.state.doc.toString());
+  return true;
+}
+
 function createView(doc: string) {
   if (!hostRef.value) return;
   const state = EditorState.create({
@@ -202,6 +211,10 @@ function createView(doc: string) {
           {
             key: 'Mod-Enter',
             run: runCursorStatement,
+          },
+          {
+            key: 'Mod-Shift-e',
+            run: explainCursorStatement,
           },
           {
             key: 'Ctrl-Space',
@@ -291,6 +304,7 @@ watch(
 
 defineExpose({
   triggerRun: runCursorStatement,
+  triggerExplain: explainCursorStatement,
   focus: () => view?.focus(),
   insertText: (text: string) => {
     if (!view) return;

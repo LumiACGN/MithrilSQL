@@ -1,7 +1,7 @@
 import type { SortDirection } from './ipc';
 import type { LimitOption, PageSizeOption, QueryMessage, SelectedCellRef } from './query';
 
-export type ResultSubTab = 'grid' | 'messages' | 'quickSchema';
+export type ResultSubTab = 'grid' | 'messages' | 'quickSchema' | 'explain';
 export type ResultViewMode = 'grid' | 'record';
 export type SchemaSubTab = 'columns' | 'indexes' | 'ddl';
 

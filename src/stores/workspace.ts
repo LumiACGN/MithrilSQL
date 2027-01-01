@@ -1,11 +1,14 @@
 import { defineStore } from 'pinia';
-import { computed, ref, shallowRef } from 'vue';
+import { computed, ref, shallowRef, watch } from 'vue';
 import type {
   AppError,
+  ClearLocalDataResult,
+  ExplainResult,
   QueryResult,
   ScriptNode,
   SortDirection,
   TableSchema,
+  WorkspaceDraftTab,
 } from '@/types/ipc';
 import type { LimitOption, PageSizeOption, QueryMessage } from '@/types/query';
 import { freezeQueryResult, formatBytes, formatCompactCount } from '@/types/query';
@@ -13,12 +16,18 @@ import type { QueryTab, SchemaTab, WorkspaceTab } from '@/types/tab';
 import {
   apiBrowseTableData,
   apiCancelQuery,
+  apiClearLocalHistoryAndDrafts,
   apiEstimateTableRows,
   apiExecuteQuery,
+  apiExplainQuery,
+  apiGetSchemaCacheSnapshot,
   apiGetTableSchema,
+  apiLoadWorkspaceDrafts,
+  apiSaveWorkspaceDrafts,
   isTauriRuntime,
 } from '@/api/tauri';
 import { createMockQueryResult } from '@/api/mockData';
+import { buildFullColumnSelectSql } from '@/utils/sqlGen';
 import { READ_ONLY_BLOCKED_MSG, analyzeSqlRisk, checkReadOnlySql } from '@/utils/sqlSafety';
 import { useConnectionsStore } from './connections';
 import { useScriptsStore } from './scripts';
@@ -32,6 +41,7 @@ import { useUiStore } from './ui';
  */
 const MAX_CACHED_SCHEMAS = 30;
 const resultStore = new Map<string, QueryResult>();
+const explainStore = new Map<string, ExplainResult>();
 const schemaStore = new Map<string, TableSchema>();
 const runningTimers = new Map<string, number>();
 
@@ -81,10 +91,13 @@ export const useWorkspaceStore = defineStore('workspace', () => {
 
   // Shallow reactive references — zero deep Proxy overhead!
   const activeResult = shallowRef<QueryResult | null>(null);
+  const activeExplain = shallowRef<ExplainResult | null>(null);
   const activeSchema = shallowRef<TableSchema | null>(null);
   const activeQuickSchema = shallowRef<TableSchema | null>(null);
   const schemaError = ref<string | null>(null);
   const schemaLoading = ref(false);
+  let draftSaveTimer: number | undefined;
+  let draftsHydrated = false;
 
   const activeTab = computed<WorkspaceTab | null>(
     () => tabs.value.find((t) => t.id === activeTabId.value) ?? tabs.value[0] ?? null,
@@ -111,6 +124,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     }
     if (tab.kind === 'query') {
       activeResult.value = resultStore.get(tab.id) ?? null;
+      activeExplain.value = explainStore.get(tab.id) ?? null;
       activeSchema.value = null;
       if (tab.quickSchemaTable) {
         const key = `${tab.connectionId}::${tab.database}::${tab.quickSchemaTable}`;
@@ -120,6 +134,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       }
     } else {
       activeResult.value = null;
+      activeExplain.value = null;
       const key = `${tab.connectionId}::${tab.database}::${tab.tableName}`;
       activeSchema.value = schemaStore.get(key) ?? null;
       activeQuickSchema.value = null;
@@ -535,8 +550,9 @@ ORDER BY total_gmv DESC;`;
       clearRunningTimer(id);
     }
 
-    // Release immutable result memory immediately
+    // Release immutable result & explain memory immediately
     resultStore.delete(id);
+    explainStore.delete(id);
 
     tabs.value.splice(idx, 1);
     if (tabs.value.length === 0) {
@@ -1019,6 +1035,264 @@ ORDER BY total_gmv DESC;`;
     await runNow();
   }
 
+  async function explainQuery(tabId: string, sqlOverride?: string) {
+    const tab = tabs.value.find((t) => t.id === tabId);
+    if (tab?.kind !== 'query') return;
+    if (tab.isRunning) return;
+    const rawSql = (sqlOverride ?? tab.sql).trim();
+    if (!rawSql) {
+      useUiStore().addToast('请先输入需要分析的 SELECT / WITH 语句', 'info', 2000);
+      return;
+    }
+
+    const queryId = makeQueryId();
+    tab.isRunning = true;
+    tab.runningQueryId = queryId;
+    tab.runningElapsedMs = 0;
+    tab.activeSubTab = 'explain';
+
+    clearRunningTimer(tabId);
+    const started = performance.now();
+    runningTimers.set(
+      tabId,
+      window.setInterval(() => {
+        tab.runningElapsedMs = Math.floor(performance.now() - started);
+      }, 80),
+    );
+
+    try {
+      const plan = await apiExplainQuery({
+        queryId,
+        connectionId: tab.connectionId,
+        database: tab.database || null,
+        sql: rawSql,
+      });
+      const frozen = Object.freeze(plan);
+      explainStore.set(tabId, frozen);
+      if (activeTabId.value === tabId) {
+        activeExplain.value = frozen;
+      }
+      tab.messages.unshift(
+        makeMsg(
+          'success',
+          `EXPLAIN 执行计划完成 · ${plan.elapsedMs} ms · 风险项 ${plan.warnings.length} · 命中优化 ${plan.positives.length}`,
+        ),
+      );
+    } catch (err) {
+      const code = (err as Partial<AppError> | null)?.code;
+      const msg = formatErr(err);
+      if (code === 'cancelled') {
+        tab.messages.unshift(makeMsg('warn', 'EXPLAIN 分析已中止'));
+      } else {
+        tab.messages.unshift(makeMsg('error', `EXPLAIN 失败：${msg}`));
+        useUiStore().addToast(msg, 'error', 3600);
+      }
+    } finally {
+      clearRunningTimer(tabId);
+      tab.isRunning = false;
+      tab.runningQueryId = null;
+    }
+  }
+
+  async function openFullColumnSelect(connectionId: string, database: string, table: string) {
+    const connStore = useConnectionsStore();
+    const uiStore = useUiStore();
+    const engine = connStore.getById(connectionId)?.engine ?? 'mysql';
+    let columnNames: string[] = [];
+
+    // 1. Prefer in-memory schemaStore cache
+    const cacheKey = `${connectionId}::${database}::${table}`;
+    const cachedFull = schemaStore.get(cacheKey);
+    if (cachedFull?.columns.length) {
+      columnNames = cachedFull.columns.map((c) => c.name);
+    }
+
+    // 2. Next try local SQLite schema cache snapshot (0ms disk read, zero network)
+    if (columnNames.length === 0) {
+      try {
+        const snap = await apiGetSchemaCacheSnapshot(connectionId);
+        const dbSnap = snap?.databases.find((d) => d.name === database);
+        const tbSnap = dbSnap?.tables.find((t) => t.name === table);
+        if (tbSnap?.columns.length) {
+          columnNames = tbSnap.columns.map((c) => c.name);
+        }
+      } catch {
+        // ignore and fallback to live schema
+      }
+    }
+
+    // 3. Fallback to live table schema fetch
+    if (columnNames.length === 0) {
+      try {
+        const liveSchema = await apiGetTableSchema(connectionId, database, table);
+        setBoundedSchema(cacheKey, liveSchema);
+        columnNames = liveSchema.columns.map((c) => c.name);
+      } catch (err) {
+        uiStore.addToast(`读取表字段失败：${formatErr(err)}`, 'error', 3000);
+      }
+    }
+
+    const sql = buildFullColumnSelectSql(engine, database, table, columnNames, 200);
+    createQueryTab({
+      connectionId,
+      database,
+      title: `SELECT ${table}`,
+      sql,
+    });
+    const newTab = activeQueryTab.value;
+    if (newTab) {
+      newTab.quickSchemaTable = table;
+      void loadQuickSchema(connectionId, database, table);
+    }
+    if (columnNames.length > 0) {
+      uiStore.addToast(`已生成 ${columnNames.length} 个显式字段 SELECT`, 'success', 1800);
+    }
+  }
+
+  function buildDraftSnapshot(): { tabs: WorkspaceDraftTab[]; updatedAt: number } {
+    // STRICT PRIVACY: Only SQL tab metadata & editor draft text — NEVER results, explain, or passwords.
+    const sqlTabs = tabs.value.filter(
+      (t): t is QueryTab => t.kind === 'query' && t.mode === 'sql',
+    );
+    return {
+      tabs: sqlTabs.map((t) => ({
+        id: t.id,
+        title: t.title,
+        connectionId: t.connectionId,
+        database: t.database,
+        sql: t.sql,
+        limit: t.limit,
+        scriptPath: t.scriptPath,
+        isActive: t.id === activeTabId.value,
+      })),
+      updatedAt: Date.now(),
+    };
+  }
+
+  async function flushWorkspaceDrafts() {
+    if (draftSaveTimer !== undefined) {
+      window.clearTimeout(draftSaveTimer);
+      draftSaveTimer = undefined;
+    }
+    if (!draftsHydrated || !isTauriRuntime()) return;
+    try {
+      await apiSaveWorkspaceDrafts(buildDraftSnapshot());
+    } catch {
+      // Best-effort silent persistence in AppData SQLite
+    }
+  }
+
+  function scheduleDraftSave() {
+    if (!draftsHydrated || !isTauriRuntime()) return;
+    if (draftSaveTimer !== undefined) {
+      window.clearTimeout(draftSaveTimer);
+    }
+    draftSaveTimer = window.setTimeout(() => {
+      draftSaveTimer = undefined;
+      void apiSaveWorkspaceDrafts(buildDraftSnapshot()).catch(() => undefined);
+    }, 1500);
+  }
+
+  // Watch ONLY SQL tab metadata & draft text (never resultStore / activeResult)
+  watch(
+    () =>
+      tabs.value
+        .filter((t): t is QueryTab => t.kind === 'query' && t.mode === 'sql')
+        .map((t) => `${t.id}\0${t.title}\0${t.connectionId}\0${t.database}\0${t.limit ?? 'none'}\0${t.scriptPath ?? ''}\0${t.id === activeTabId.value}\0${t.sql}`)
+        .join('\x01'),
+    () => {
+      scheduleDraftSave();
+    },
+  );
+
+  async function restoreDraftsOrWelcome() {
+    if (tabs.value.length > 0) {
+      draftsHydrated = true;
+      return;
+    }
+
+    if (isTauriRuntime()) {
+      try {
+        const snap = await apiLoadWorkspaceDrafts();
+        const connStore = useConnectionsStore();
+        const fallbackConnId = connStore.connections[0]?.id ?? '';
+        if (snap.tabs.length > 0 && fallbackConnId) {
+          const restored: QueryTab[] = [];
+          let targetActiveId = '';
+          for (const d of snap.tabs) {
+            const connExists = connStore.connections.some((c) => c.id === d.connectionId);
+            const connId = connExists ? d.connectionId : fallbackConnId;
+            const db = connExists
+              ? d.database
+              : (connStore.getById(connId)?.defaultDatabase ?? d.database);
+            const validLimit: LimitOption =
+              d.limit === 200 || d.limit === 500 || d.limit === 1000 || d.limit === null
+                ? d.limit
+                : 200;
+            restored.push({
+              id: d.id,
+              kind: 'query',
+              mode: 'sql',
+              title: d.title,
+              connectionId: connId,
+              database: db,
+              sql: d.sql,
+              scriptPath: d.scriptPath,
+              savedSql: d.scriptPath ? null : d.sql,
+              dirty: false,
+              limit: validLimit,
+              lastExecutedSnapshot: null,
+              browseState: null,
+              resultMaximized: false,
+              isRunning: false,
+              runningQueryId: null,
+              runningElapsedMs: 0,
+              execTimeMs: null,
+              activeSubTab: 'grid',
+              resultViewMode: 'grid',
+              recordRowIdx: 0,
+              frozenCols: [],
+              gridFilter: '',
+              sortCol: null,
+              sortDir: 'asc',
+              selectedCell: null,
+              inspectorOpen: false,
+              cursorLine: 1,
+              cursorCol: 1,
+              quickSchemaTable: null,
+              messages: [makeMsg('info', '已从 AppData 自动恢复上次 SQL 草稿')],
+            });
+            if (d.isActive) targetActiveId = d.id;
+          }
+          tabs.value = restored;
+          activeTabId.value = targetActiveId || restored[0]!.id;
+          syncActiveShallowRefs();
+          draftsHydrated = true;
+          return;
+        }
+      } catch {
+        // Fallback cleanly to welcome tab
+      }
+    }
+
+    initWelcomeTabs();
+    draftsHydrated = true;
+  }
+
+  async function clearLocalHistoryAndDrafts(): Promise<ClearLocalDataResult> {
+    if (draftSaveTimer !== undefined) {
+      window.clearTimeout(draftSaveTimer);
+      draftSaveTimer = undefined;
+    }
+    const res = await apiClearLocalHistoryAndDrafts();
+    useUiStore().addToast(
+      `已清空 ${res.clearedHistory} 条历史与 ${res.clearedDrafts} 个 SQL 草稿（连接配置与密钥已保留）`,
+      'success',
+      2800,
+    );
+    return res;
+  }
+
   async function cancelActiveQuery(): Promise<boolean> {
     const tab = activeQueryTab.value;
     if (!tab || !tab.isRunning || !tab.runningQueryId) return false;
@@ -1059,14 +1333,19 @@ ORDER BY total_gmv DESC;`;
     activeQueryTab,
     activeSchemaTab,
     activeResult,
+    activeExplain,
     activeSchema,
     activeQuickSchema,
     schemaError,
     schemaLoading,
     initWelcomeTabs,
+    restoreDraftsOrWelcome,
+    flushWorkspaceDrafts,
+    clearLocalHistoryAndDrafts,
     selectTab,
     createQueryTab,
     openQuickPreview,
+    openFullColumnSelect,
     openSchemaTab,
     openScriptTab,
     closeTab,
@@ -1084,6 +1363,7 @@ ORDER BY total_gmv DESC;`;
     convertBrowseTabToSql,
     toggleResultMaximized,
     executeQuery,
+    explainQuery,
     cancelActiveQuery,
     saveActiveScript,
     loadTableSchemaForTab,

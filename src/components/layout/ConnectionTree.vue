@@ -1,9 +1,13 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import {
   ChevronRight,
+  Code2,
+  Copy,
   Database,
   Eye,
+  FileCode2,
+  HardDrive,
   Loader2,
   Lock,
   Play,
@@ -15,11 +19,13 @@ import {
   TableProperties,
   Unplug,
 } from 'lucide-vue-next';
-import { apiDisconnectConnection } from '@/api/tauri';
+import { apiDisconnectConnection, apiGetSchemaCacheSnapshot, apiGetTableSchema } from '@/api/tauri';
+import { copyToClipboard } from '@/utils/export';
 import { ENGINE_META, ENV_META, formatConnectionEndpoint, getConnectionAccent } from '@/types/connection';
 import { useConnectionsStore } from '@/stores/connections';
 import { useUiStore } from '@/stores/ui';
 import { useWorkspaceStore } from '@/stores/workspace';
+import TableStatsModal from '@/components/overlays/TableStatsModal.vue';
 
 const props = defineProps<{ filter: string }>();
 
@@ -77,6 +83,116 @@ function getVisibleTables(connId: string, dbName: string) {
   if (conn?.name.toLowerCase().includes(q) || dbName.toLowerCase().includes(q)) return tbs;
   return tbs.filter((tb) => tb.name.toLowerCase().includes(q));
 }
+
+// ---------------------------------------------------------------------------
+// Table Right-Click Context Menu & Volume Quick-View
+// ---------------------------------------------------------------------------
+const ctxMenu = ref<{
+  open: boolean;
+  x: number;
+  y: number;
+  connId: string;
+  dbName: string;
+  tableName: string;
+}>({ open: false, x: 0, y: 0, connId: '', dbName: '', tableName: '' });
+
+const statsModal = ref<{
+  open: boolean;
+  connId: string;
+  dbName: string;
+  tableName: string;
+}>({ open: false, connId: '', dbName: '', tableName: '' });
+
+function openTableContextMenu(e: MouseEvent, connId: string, dbName: string, tableName: string) {
+  e.preventDefault();
+  e.stopPropagation();
+  const maxX = Math.max(8, window.innerWidth - 220);
+  const maxY = Math.max(8, window.innerHeight - 280);
+  ctxMenu.value = {
+    open: true,
+    x: Math.min(e.clientX, maxX),
+    y: Math.min(e.clientY, maxY),
+    connId,
+    dbName,
+    tableName,
+  };
+}
+
+function closeContextMenu() {
+  if (ctxMenu.value.open) ctxMenu.value.open = false;
+}
+
+function ctxGenerateSelect() {
+  const { connId, dbName, tableName } = ctxMenu.value;
+  closeContextMenu();
+  void workspace.openFullColumnSelect(connId, dbName, tableName);
+}
+
+function ctxPreviewData() {
+  const { connId, dbName, tableName } = ctxMenu.value;
+  closeContextMenu();
+  workspace.openQuickPreview(connId, dbName, tableName);
+}
+
+function ctxOpenSchema() {
+  const { connId, dbName, tableName } = ctxMenu.value;
+  closeContextMenu();
+  workspace.openSchemaTab(connId, dbName, tableName);
+}
+
+function ctxOpenStats() {
+  const { connId, dbName, tableName } = ctxMenu.value;
+  closeContextMenu();
+  statsModal.value = { open: true, connId, dbName, tableName };
+}
+
+async function ctxCopyTableName() {
+  const { tableName } = ctxMenu.value;
+  closeContextMenu();
+  const ok = await copyToClipboard(tableName);
+  if (ok) ui.addToast(`已复制表名 ${tableName}`, 'success', 1400);
+}
+
+async function ctxCopyAllColumns() {
+  const { connId, dbName, tableName } = ctxMenu.value;
+  closeContextMenu();
+  try {
+    let cols: string[] = [];
+    const snap = await apiGetSchemaCacheSnapshot(connId);
+    const tb = snap?.databases.find((d) => d.name === dbName)?.tables.find((t) => t.name === tableName);
+    if (tb?.columns.length) {
+      cols = tb.columns.map((c) => c.name);
+    } else {
+      const schema = await apiGetTableSchema(connId, dbName, tableName);
+      cols = schema.columns.map((c) => c.name);
+    }
+    const ok = await copyToClipboard(cols.join(', '));
+    if (ok) ui.addToast(`已复制 ${cols.length} 个列名`, 'success', 1500);
+  } catch (err) {
+    ui.addToast(`获取列名失败：${String(err)}`, 'error', 2600);
+  }
+}
+
+async function ctxCopyDdl() {
+  const { connId, dbName, tableName } = ctxMenu.value;
+  closeContextMenu();
+  try {
+    const schema = await apiGetTableSchema(connId, dbName, tableName);
+    const ok = await copyToClipboard(schema.ddl);
+    if (ok) ui.addToast(`已复制 ${tableName} 的建表 DDL`, 'success', 1600);
+  } catch (err) {
+    ui.addToast(`获取 DDL 失败：${String(err)}`, 'error', 2600);
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('mousedown', closeContextMenu);
+  window.addEventListener('scroll', closeContextMenu, true);
+});
+onBeforeUnmount(() => {
+  window.removeEventListener('mousedown', closeContextMenu);
+  window.removeEventListener('scroll', closeContextMenu, true);
+});
 </script>
 
 <template>
@@ -278,6 +394,7 @@ function getVisibleTables(connId: string, dbName: string) {
               class="group/tb flex items-center justify-between gap-1 px-1.5 py-[3.5px] rounded cursor-pointer text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
               @click="workspace.openSchemaTab(conn.id, db.name, tb.name)"
               @dblclick="workspace.openQuickPreview(conn.id, db.name, tb.name)"
+              @contextmenu="openTableContextMenu($event, conn.id, db.name, tb.name)"
             >
               <div class="flex items-center gap-1.5 min-w-0 flex-1">
                 <Eye
@@ -322,5 +439,93 @@ function getVisibleTables(connId: string, dbName: string) {
         </div>
       </div>
     </div>
+
+    <!-- Table Context Menu (Zero backdrop-filter) -->
+    <Teleport to="body">
+      <div
+        v-if="ctxMenu.open"
+        class="fixed z-50 w-[212px] rounded-lg border p-1 text-[11.5px] select-none"
+        :style="{
+          left: `${ctxMenu.x}px`,
+          top: `${ctxMenu.y}px`,
+          backgroundColor: 'var(--bg-surface)',
+          borderColor: 'var(--border-strong)',
+          boxShadow: 'var(--shadow-popover)',
+        }"
+        @mousedown.stop
+      >
+        <div
+          class="px-2 py-1 text-[10px] font-mono-code text-[var(--text-muted)] truncate border-b mb-1"
+          style="border-color: var(--border-subtle);"
+        >
+          {{ ctxMenu.dbName }}.{{ ctxMenu.tableName }}
+        </div>
+        <button
+          type="button"
+          class="w-full px-2 py-1.5 rounded-md flex items-center gap-2 text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+          @click="ctxGenerateSelect"
+        >
+          <Code2 class="w-3.5 h-3.5 shrink-0" style="color: var(--accent);" />
+          <span>生成全列名 SELECT</span>
+        </button>
+        <button
+          type="button"
+          class="w-full px-2 py-1.5 rounded-md flex items-center gap-2 text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+          @click="ctxPreviewData"
+        >
+          <Play class="w-3.5 h-3.5 shrink-0 text-[#10b981]" />
+          <span>快速预览数据</span>
+        </button>
+        <button
+          type="button"
+          class="w-full px-2 py-1.5 rounded-md flex items-center gap-2 text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+          @click="ctxOpenStats"
+        >
+          <HardDrive class="w-3.5 h-3.5 shrink-0" style="color: var(--env-bi);" />
+          <span>表体积与行数快查</span>
+        </button>
+        <button
+          type="button"
+          class="w-full px-2 py-1.5 rounded-md flex items-center gap-2 text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+          @click="ctxOpenSchema"
+        >
+          <TableProperties class="w-3.5 h-3.5 shrink-0 text-[var(--text-secondary)]" />
+          <span>查看表结构与 DDL</span>
+        </button>
+        <div class="my-1 h-[1px]" style="background-color: var(--border-subtle);"></div>
+        <button
+          type="button"
+          class="w-full px-2 py-1.5 rounded-md flex items-center gap-2 text-left text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+          @click="ctxCopyTableName"
+        >
+          <Copy class="w-3.5 h-3.5 shrink-0" />
+          <span>复制表名</span>
+        </button>
+        <button
+          type="button"
+          class="w-full px-2 py-1.5 rounded-md flex items-center gap-2 text-left text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+          @click="ctxCopyAllColumns"
+        >
+          <Copy class="w-3.5 h-3.5 shrink-0" />
+          <span>复制全部列名（逗号分隔）</span>
+        </button>
+        <button
+          type="button"
+          class="w-full px-2 py-1.5 rounded-md flex items-center gap-2 text-left text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+          @click="ctxCopyDdl"
+        >
+          <FileCode2 class="w-3.5 h-3.5 shrink-0" />
+          <span>复制建表 DDL</span>
+        </button>
+      </div>
+    </Teleport>
+
+    <TableStatsModal
+      :open="statsModal.open"
+      :connection-id="statsModal.connId"
+      :database="statsModal.dbName"
+      :table="statsModal.tableName"
+      @close="statsModal.open = false"
+    />
   </div>
 </template>

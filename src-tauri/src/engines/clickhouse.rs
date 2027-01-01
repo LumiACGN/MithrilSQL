@@ -11,16 +11,20 @@ use serde::Deserialize;
 use serde_json::value::RawValue;
 use tokio_util::sync::CancellationToken;
 
+use crate::engines::explain::{
+    analyze_clickhouse_plan_badges, parse_clickhouse_estimate, validate_explainable_sql,
+};
 use crate::engines::limit::resolve_limit_policy;
 use crate::engines::DatabaseEngine;
 use crate::error::{AppError, AppResult, ErrorCode};
 use crate::export::ExportSink;
 use crate::models::{
     BrowseTableRequest, CachedColumnSnapshot, CachedDatabaseSnapshot, CachedTableSnapshot,
-    ColumnMeta, ColumnSchema, ConnectionConfig, ConnectionTestResult, DatabaseInfo,
-    EstimateTableRowsRequest, ExecuteQueryRequest, ExportSource, IndexSchema, LogicalType,
-    QueryResult, QueryResultKind, QueryStats, SchemaCacheSnapshot, TableBrowseResult, TableInfo,
-    TableRowCountResult, TableSchema,
+    ColumnMeta, ColumnSchema, ConnectionConfig, ConnectionTestResult, DatabaseInfo, EngineType,
+    EstimateTableRowsRequest, ExecuteQueryRequest, ExplainQueryRequest, ExplainResult,
+    ExportSource, IndexSchema, LogicalType, QueryResult, QueryResultKind, QueryStats,
+    SchemaCacheSnapshot, TableBrowseResult, TableInfo, TableRowCountResult, TableSchema,
+    TableStats,
 };
 
 pub struct ClickHouseEngine {
@@ -985,6 +989,163 @@ impl DatabaseEngine for ClickHouseEngine {
         Ok(TableRowCountResult {
             count,
             exact: true,
+            elapsed_ms: started.elapsed().as_millis() as u64,
+        })
+    }
+
+    async fn explain_query(
+        &self,
+        req: &ExplainQueryRequest,
+        cancel_token: CancellationToken,
+    ) -> AppResult<ExplainResult> {
+        let clean_sql = validate_explainable_sql(&req.sql)?;
+        let started = Instant::now();
+        let plan_sql = format!("EXPLAIN PLAN indexes=1 {clean_sql}");
+
+        let (plan_res, _, _) = self
+            .stream_query(
+                &req.query_id,
+                req.database.as_deref(),
+                &plan_sql,
+                None,
+                Some(2000),
+                None,
+                false,
+                cancel_token.clone(),
+            )
+            .await?;
+
+        let plan_text = plan_res
+            .rows
+            .iter()
+            .filter_map(|r| r.first().and_then(|c| c.as_deref()))
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        // Best-effort EXPLAIN ESTIMATE (some non-MergeTree queries do not support it).
+        let est_sql = format!("EXPLAIN ESTIMATE {clean_sql}");
+        let est_qid = format!("{}-est", req.query_id);
+        let clickhouse_estimate = match self
+            .stream_query(
+                &est_qid,
+                req.database.as_deref(),
+                &est_sql,
+                None,
+                Some(200),
+                None,
+                false,
+                cancel_token,
+            )
+            .await
+        {
+            Ok((est_res, _, _)) => parse_clickhouse_estimate(&est_res.columns, &est_res.rows),
+            Err(err) if err.code == ErrorCode::Cancelled => return Err(err),
+            Err(_) => None,
+        };
+
+        let (warnings, positives) =
+            analyze_clickhouse_plan_badges(&plan_text, clickhouse_estimate.as_ref());
+
+        let mut raw_text = String::new();
+        if let Some(ref est) = clickhouse_estimate {
+            raw_text.push_str(&format!(
+                "-- EXPLAIN ESTIMATE\nparts: {}, marks: {}, rows: {}\n\n",
+                est.parts, est.marks, est.rows
+            ));
+        }
+        raw_text.push_str("-- EXPLAIN PLAN indexes=1\n");
+        raw_text.push_str(&plan_text);
+
+        Ok(ExplainResult {
+            query_id: req.query_id.clone(),
+            engine: EngineType::Clickhouse,
+            elapsed_ms: started.elapsed().as_millis() as u64,
+            format: "clickhouse_plan".to_string(),
+            warnings,
+            positives,
+            mysql_steps: Vec::new(),
+            clickhouse_estimate,
+            plan_text: Some(plan_text),
+            raw_text,
+            executed_sql: plan_sql,
+        })
+    }
+
+    async fn get_table_stats(&self, database: &str, table: &str) -> AppResult<TableStats> {
+        let started = Instant::now();
+        let db_esc = escape_ch_str(database);
+        let tb_esc = escape_ch_str(table);
+
+        let tbl_sql = format!(
+            "SELECT engine, partition_key, sorting_key, total_rows, total_bytes, comment
+             FROM system.tables
+             WHERE database = '{db_esc}' AND name = '{tb_esc}'
+             LIMIT 1"
+        );
+        let (_, tbl_rows) = self.query_compact_all(&tbl_sql, None).await?;
+        let Some(trow) = tbl_rows.first() else {
+            return Err(AppError::new(
+                ErrorCode::NotFound,
+                format!("Table '{database}'.'{table}' not found"),
+            ));
+        };
+
+        let get_str = |r: &[Option<String>], i: usize| -> Option<String> {
+            r.get(i).and_then(|v| v.clone()).filter(|s| !s.is_empty())
+        };
+        let table_engine = get_str(trow, 0);
+        let partition_by = get_str(trow, 1);
+        let order_by = get_str(trow, 2);
+        let approx_rows = get_str(trow, 3).and_then(|s| s.parse::<u64>().ok());
+        let total_bytes_tbl = get_str(trow, 4).and_then(|s| s.parse::<u64>().ok());
+        let comment = get_str(trow, 5);
+
+        let parts_sql = format!(
+            "SELECT count(), sum(rows), sum(bytes_on_disk), sum(data_uncompressed_bytes)
+             FROM system.parts
+             WHERE database = '{db_esc}' AND table = '{tb_esc}' AND active = 1"
+        );
+        let (active_parts, exact_rows, compressed_bytes, uncompressed_bytes) =
+            match self.query_compact_all(&parts_sql, None).await {
+                Ok((_, prows)) => {
+                    if let Some(p) = prows.first() {
+                        (
+                            get_str(p, 0).and_then(|s| s.parse::<u64>().ok()),
+                            get_str(p, 1).and_then(|s| s.parse::<u64>().ok()),
+                            get_str(p, 2).and_then(|s| s.parse::<u64>().ok()),
+                            get_str(p, 3).and_then(|s| s.parse::<u64>().ok()),
+                        )
+                    } else {
+                        (None, None, None, None)
+                    }
+                }
+                Err(_) => (None, None, None, None),
+            };
+
+        let effective_compressed = compressed_bytes.or(total_bytes_tbl);
+        let compression_ratio = match (effective_compressed, uncompressed_bytes) {
+            (Some(c), Some(u)) if c > 0 && u > 0 => Some((u as f64) / (c as f64)),
+            _ => None,
+        };
+
+        Ok(TableStats {
+            engine: EngineType::Clickhouse,
+            database: database.to_string(),
+            table: table.to_string(),
+            table_engine,
+            approx_rows,
+            exact_rows: exact_rows.filter(|_| active_parts.unwrap_or(0) > 0),
+            data_bytes: effective_compressed,
+            index_bytes: None,
+            total_bytes: effective_compressed,
+            compressed_bytes: effective_compressed,
+            uncompressed_bytes,
+            compression_ratio,
+            active_parts,
+            charset_or_collation: None,
+            partition_by,
+            order_by,
+            comment,
             elapsed_ms: started.elapsed().as_millis() as u64,
         })
     }

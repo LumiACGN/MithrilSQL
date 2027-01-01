@@ -79,10 +79,15 @@ let ramTimer: number | undefined;
 let unlistenSchema: UnlistenFn | undefined;
 let disposed = false;
 
+function handleBeforeUnload() {
+  void workspace.flushWorkspaceDrafts();
+}
+
 onMounted(async () => {
   await connStore.loadAll();
   await scriptsStore.loadTree();
-  workspace.initWelcomeTabs();
+  await workspace.restoreDraftsOrWelcome();
+  window.addEventListener('beforeunload', handleBeforeUnload);
 
   if (isTauriRuntime() && !disposed) {
     const unlisten = await listen<SchemaCacheSnapshot>('schema:updated', (event) => {
@@ -109,6 +114,8 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   disposed = true;
+  window.removeEventListener('beforeunload', handleBeforeUnload);
+  void workspace.flushWorkspaceDrafts();
   if (ramTimer !== undefined) window.clearInterval(ramTimer);
   unlistenSchema?.();
   unlistenSchema = undefined;
@@ -146,6 +153,11 @@ onBeforeUnmount(() => {
                   ? workspace.refreshResult(activeQueryTab.id)
                   : sqlEditorRef?.triggerRun()
             "
+            @explain="
+              activeQueryTab.resultMaximized
+                ? workspace.explainQuery(activeQueryTab.id)
+                : sqlEditorRef?.triggerExplain()
+            "
             @format="formatActiveSql"
           />
 
@@ -176,6 +188,7 @@ onBeforeUnmount(() => {
                   :theme="ui.theme"
                   @update:model-value="workspace.updateTabSql(activeQueryTab.id, $event)"
                   @execute="workspace.executeQuery(activeQueryTab.id, $event)"
+                  @explain="workspace.explainQuery(activeQueryTab.id, $event)"
                   @cursor-change="
                     (pos) => {
                       if (activeQueryTab) {

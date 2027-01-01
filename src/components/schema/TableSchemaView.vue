@@ -1,9 +1,12 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
-import { Check, Copy, Play, RefreshCw } from 'lucide-vue-next';
+import { computed, ref, watch } from 'vue';
+import { Check, Copy, HardDrive, Play, RefreshCw } from 'lucide-vue-next';
+import { apiGetTableStats } from '@/api/tauri';
 import { ENGINE_META } from '@/types/connection';
+import type { TableStats } from '@/types/ipc';
 import { tokenizeSqlDdl } from '@/utils/cellFormatter';
-import { copyToClipboard } from '@/utils/export';
+import { copyToClipboard, formatBytes } from '@/utils/export';
+import { formatCompressionRatio } from '@/utils/sqlGen';
 import { useConnectionsStore } from '@/stores/connections';
 import { useUiStore } from '@/stores/ui';
 import { useWorkspaceStore } from '@/stores/workspace';
@@ -19,6 +22,27 @@ const conn = computed(() =>
 );
 
 const copiedDdl = ref(false);
+const tableStats = ref<TableStats | null>(null);
+
+const compressionLabel = computed(() => {
+  if (!tableStats.value) return null;
+  if (tableStats.value.compressionRatio) return `${tableStats.value.compressionRatio.toFixed(2)}x`;
+  return formatCompressionRatio(tableStats.value.compressedBytes, tableStats.value.uncompressedBytes);
+});
+
+watch(
+  () => [tab.value?.connectionId, tab.value?.database, tab.value?.tableName] as const,
+  async ([cid, db, tb]) => {
+    tableStats.value = null;
+    if (!cid || !tb) return;
+    try {
+      tableStats.value = await apiGetTableStats(cid, db ?? '', tb);
+    } catch {
+      tableStats.value = null;
+    }
+  },
+  { immediate: true },
+);
 
 const ddlTokens = computed(() => (schema.value ? tokenizeSqlDdl(schema.value.ddl) : []));
 
@@ -149,24 +173,54 @@ function keyBadgeStyle(role: string | null): Record<string, string> {
       </div>
     </div>
 
-    <!-- ClickHouse / Key Metadata Strip -->
+    <!-- ClickHouse / Key Metadata & Storage Stats Strip -->
     <div
-      v-if="schema && hasClickHouseMeta"
-      class="shrink-0 px-4 py-2 border-b flex flex-wrap items-center gap-4 text-[11.5px] font-mono-code"
+      v-if="(schema && hasClickHouseMeta) || tableStats"
+      class="shrink-0 px-4 py-2 border-b flex flex-wrap items-center gap-x-5 gap-y-1.5 text-[11px] font-mono-code"
       style="background-color: var(--bg-sidebar); border-color: var(--border-subtle);"
     >
-      <div v-if="schema.partitionBy" class="flex items-center gap-1.5">
-        <span class="text-[var(--text-muted)]">PARTITION BY</span>
-        <span style="color: var(--badge-json-fg);">{{ schema.partitionBy }}</span>
-      </div>
-      <div v-if="schema.orderBy" class="flex items-center gap-1.5">
-        <span class="text-[var(--text-muted)]">ORDER BY</span>
-        <span style="color: var(--badge-num-fg);">{{ schema.orderBy }}</span>
-      </div>
-      <div v-if="schema.primaryKey" class="flex items-center gap-1.5">
-        <span class="text-[var(--text-muted)]">PRIMARY KEY</span>
-        <span style="color: var(--badge-dt-fg);">{{ schema.primaryKey }}</span>
-      </div>
+      <template v-if="tableStats">
+        <div class="flex items-center gap-1.5">
+          <HardDrive class="w-3 h-3 shrink-0" style="color: var(--accent);" />
+          <span class="text-[var(--text-muted)]">行数</span>
+          <span class="text-[var(--text-primary)] font-medium">
+            {{ (tableStats.exactRows ?? tableStats.approxRows ?? 0).toLocaleString() }}
+          </span>
+        </div>
+        <div v-if="tableStats.engine === 'clickhouse' && tableStats.compressedBytes !== null" class="flex items-center gap-1.5">
+          <span class="text-[var(--text-muted)]">压缩体积</span>
+          <span style="color: var(--accent);">{{ formatBytes(tableStats.compressedBytes) }}</span>
+          <template v-if="tableStats.uncompressedBytes !== null">
+            <span class="text-[var(--text-muted)]">/ 原始 {{ formatBytes(tableStats.uncompressedBytes) }}</span>
+          </template>
+          <span v-if="compressionLabel" style="color: var(--badge-str-fg);">({{ compressionLabel }})</span>
+        </div>
+        <div v-else-if="tableStats.totalBytes !== null" class="flex items-center gap-1.5">
+          <span class="text-[var(--text-muted)]">体积</span>
+          <span style="color: var(--accent);">{{ formatBytes(tableStats.totalBytes) }}</span>
+          <span v-if="tableStats.dataBytes !== null" class="text-[var(--text-muted)]">
+            (数据 {{ formatBytes(tableStats.dataBytes) }}<template v-if="tableStats.indexBytes !== null"> · 索引 {{ formatBytes(tableStats.indexBytes) }}</template>)
+          </span>
+        </div>
+        <div v-if="tableStats.activeParts !== null" class="flex items-center gap-1.5">
+          <span class="text-[var(--text-muted)]">活跃 Parts</span>
+          <span class="text-[var(--text-primary)]">{{ tableStats.activeParts }}</span>
+        </div>
+      </template>
+      <template v-if="schema && hasClickHouseMeta">
+        <div v-if="schema.partitionBy" class="flex items-center gap-1.5">
+          <span class="text-[var(--text-muted)]">PARTITION BY</span>
+          <span style="color: var(--badge-json-fg);">{{ schema.partitionBy }}</span>
+        </div>
+        <div v-if="schema.orderBy" class="flex items-center gap-1.5">
+          <span class="text-[var(--text-muted)]">ORDER BY</span>
+          <span style="color: var(--badge-num-fg);">{{ schema.orderBy }}</span>
+        </div>
+        <div v-if="schema.primaryKey" class="flex items-center gap-1.5">
+          <span class="text-[var(--text-muted)]">PRIMARY KEY</span>
+          <span style="color: var(--badge-dt-fg);">{{ schema.primaryKey }}</span>
+        </div>
+      </template>
     </div>
 
     <!-- Body -->

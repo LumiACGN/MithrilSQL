@@ -7,11 +7,14 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::error::{AppError, AppResult, ErrorCode};
 use crate::models::{
-    ConnectionConfig, EngineType, EnvTag, QueryHistoryEntry, SchemaCacheSnapshot, ScriptBinding,
-    ScriptRoot, SshTunnelConfig,
+    ClearLocalDataResult, ConnectionConfig, EngineType, EnvTag, QueryHistoryEntry,
+    SchemaCacheSnapshot, ScriptBinding, ScriptRoot, SshTunnelConfig, WorkspaceDraftSnapshot,
+    WorkspaceDraftTab,
 };
 
 const MAX_HISTORY_ENTRIES: i64 = 2000;
+const MAX_DRAFT_TABS: usize = 30;
+const MAX_DRAFT_SQL_BYTES: usize = 512 * 1024;
 
 pub struct SqliteStore {
     conn: Mutex<Connection>,
@@ -150,6 +153,19 @@ impl SqliteStore {
                 fingerprint TEXT NOT NULL,
                 first_seen_at INTEGER NOT NULL,
                 last_seen_at INTEGER NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS workspace_drafts (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                connection_id TEXT NOT NULL,
+                database_name TEXT NOT NULL,
+                sql_text TEXT NOT NULL,
+                limit_value INTEGER,
+                script_path TEXT,
+                is_active INTEGER NOT NULL DEFAULT 0,
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                updated_at INTEGER NOT NULL
             );
             "#,
         )
@@ -659,6 +675,126 @@ impl SqliteStore {
         .map_err(|e| map_sqlite_err("delete_ssh_host_fingerprint", e))?;
         Ok(())
     }
+
+    pub fn load_workspace_drafts(&self) -> AppResult<WorkspaceDraftSnapshot> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| AppError::internal("SQLite mutex poisoned"))?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, title, connection_id, database_name, sql_text, limit_value,
+                        script_path, is_active, updated_at
+                 FROM workspace_drafts
+                 ORDER BY sort_order ASC",
+            )
+            .map_err(|e| map_sqlite_err("load_workspace_drafts prepare", e))?;
+        let rows = stmt
+            .query_map([], |row| {
+                let lim: Option<i64> = row.get(5)?;
+                let updated: i64 = row.get(8)?;
+                Ok((
+                    WorkspaceDraftTab {
+                        id: row.get(0)?,
+                        title: row.get(1)?,
+                        connection_id: row.get(2)?,
+                        database: row.get(3)?,
+                        sql: row.get(4)?,
+                        limit: lim.map(|n| n.max(0) as u32),
+                        script_path: row.get(6)?,
+                        is_active: row.get::<_, i64>(7)? != 0,
+                    },
+                    updated,
+                ))
+            })
+            .map_err(|e| map_sqlite_err("load_workspace_drafts query", e))?;
+
+        let mut tabs = Vec::new();
+        let mut latest_updated = 0i64;
+        for item in rows {
+            let (tab, updated) = item.map_err(|e| map_sqlite_err("load_workspace_drafts row", e))?;
+            if updated > latest_updated {
+                latest_updated = updated;
+            }
+            tabs.push(tab);
+        }
+        Ok(WorkspaceDraftSnapshot {
+            tabs,
+            updated_at: latest_updated,
+        })
+    }
+
+    pub fn save_workspace_drafts(&self, snapshot: &WorkspaceDraftSnapshot) -> AppResult<()> {
+        let mut conn = self
+            .conn
+            .lock()
+            .map_err(|_| AppError::internal("SQLite mutex poisoned"))?;
+        let tx = conn
+            .transaction()
+            .map_err(|e| map_sqlite_err("save_workspace_drafts tx", e))?;
+        tx.execute("DELETE FROM workspace_drafts", [])
+            .map_err(|e| map_sqlite_err("save_workspace_drafts clear", e))?;
+
+        let now = Utc::now().timestamp_millis();
+        for (idx, tab) in snapshot.tabs.iter().take(MAX_DRAFT_TABS).enumerate() {
+            let sql_slice = if tab.sql.len() > MAX_DRAFT_SQL_BYTES {
+                let mut end = MAX_DRAFT_SQL_BYTES;
+                while end > 0 && !tab.sql.is_char_boundary(end) {
+                    end -= 1;
+                }
+                &tab.sql[..end]
+            } else {
+                tab.sql.as_str()
+            };
+            tx.execute(
+                "INSERT INTO workspace_drafts (
+                    id, title, connection_id, database_name, sql_text, limit_value,
+                    script_path, is_active, sort_order, updated_at
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                params![
+                    tab.id,
+                    tab.title,
+                    tab.connection_id,
+                    tab.database,
+                    sql_slice,
+                    tab.limit.map(i64::from),
+                    tab.script_path,
+                    if tab.is_active { 1 } else { 0 },
+                    idx as i32,
+                    now,
+                ],
+            )
+            .map_err(|e| map_sqlite_err("save_workspace_drafts insert", e))?;
+        }
+        tx.commit()
+            .map_err(|e| map_sqlite_err("save_workspace_drafts commit", e))?;
+        Ok(())
+    }
+
+    /// Clears query history and workspace SQL drafts while keeping connections & OS keyring intact.
+    pub fn clear_local_history_and_drafts(&self) -> AppResult<ClearLocalDataResult> {
+        let mut conn = self
+            .conn
+            .lock()
+            .map_err(|_| AppError::internal("SQLite mutex poisoned"))?;
+        let tx = conn
+            .transaction()
+            .map_err(|e| map_sqlite_err("clear_local_history_and_drafts tx", e))?;
+        let cleared_history = tx
+            .execute("DELETE FROM query_history", [])
+            .map_err(|e| map_sqlite_err("clear_local_history_and_drafts history", e))?
+            as u64;
+        let cleared_drafts = tx
+            .execute("DELETE FROM workspace_drafts", [])
+            .map_err(|e| map_sqlite_err("clear_local_history_and_drafts drafts", e))?
+            as u64;
+        tx.commit()
+            .map_err(|e| map_sqlite_err("clear_local_history_and_drafts commit", e))?;
+        Ok(ClearLocalDataResult {
+            cleared_history,
+            cleared_drafts,
+        })
+    }
 }
 
 #[cfg(test)]
@@ -834,5 +970,65 @@ mod tests {
             .get_ssh_host_fingerprint("bastion.example.com:22")
             .unwrap()
             .is_none());
+    }
+
+    #[test]
+    fn workspace_drafts_roundtrip_and_privacy_clear() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        store.upsert_connection(&sample_conn("c1", "Keep Me", 0)).unwrap();
+        store
+            .insert_query_history(&QueryHistoryEntry {
+                id: "h1".to_string(),
+                connection_id: "c1".to_string(),
+                database: Some("app".to_string()),
+                sql: "SELECT 1".to_string(),
+                elapsed_ms: 5,
+                row_count: Some(1),
+                status: "ok".to_string(),
+                error_message: None,
+                executed_at: 1000,
+            })
+            .unwrap();
+
+        let snap = WorkspaceDraftSnapshot {
+            tabs: vec![
+                WorkspaceDraftTab {
+                    id: "t1".to_string(),
+                    title: "查询 1".to_string(),
+                    connection_id: "c1".to_string(),
+                    database: "app".to_string(),
+                    sql: "SELECT id FROM users LIMIT 10;".to_string(),
+                    limit: Some(200),
+                    script_path: None,
+                    is_active: true,
+                },
+                WorkspaceDraftTab {
+                    id: "t2".to_string(),
+                    title: "报表.sql".to_string(),
+                    connection_id: "c1".to_string(),
+                    database: "bi".to_string(),
+                    sql: "SELECT count(*) FROM orders;".to_string(),
+                    limit: None,
+                    script_path: Some("/demo/sql/报表.sql".to_string()),
+                    is_active: false,
+                },
+            ],
+            updated_at: 0,
+        };
+        store.save_workspace_drafts(&snap).unwrap();
+
+        let loaded = store.load_workspace_drafts().unwrap();
+        assert_eq!(loaded.tabs.len(), 2);
+        assert_eq!(loaded.tabs[0].id, "t1");
+        assert!(loaded.tabs[0].is_active);
+        assert_eq!(loaded.tabs[1].limit, None);
+
+        let cleared = store.clear_local_history_and_drafts().unwrap();
+        assert_eq!(cleared.cleared_history, 1);
+        assert_eq!(cleared.cleared_drafts, 2);
+        assert!(store.load_workspace_drafts().unwrap().tabs.is_empty());
+        assert!(store.list_query_history(None, 10).unwrap().is_empty());
+        // Connection metadata must be preserved!
+        assert!(store.get_connection("c1").unwrap().is_some());
     }
 }

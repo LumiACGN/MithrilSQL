@@ -320,3 +320,93 @@ export interface ExportSummary {
   readonly elapsedMs: number;
   readonly outputPath: string;
 }
+
+export interface ExplainQueryRequest {
+  readonly queryId: string;
+  readonly connectionId: string;
+  readonly database: string | null;
+  readonly sql: string;
+}
+
+export interface ExplainBadge {
+  readonly level: 'danger' | 'warn' | 'positive';
+  readonly label: string;
+  readonly detail: string | null;
+}
+
+export interface MysqlExplainStep {
+  readonly id: string | null;
+  readonly selectType: string | null;
+  readonly table: string;
+  readonly accessType: string | null;
+  readonly possibleKeys: string | null;
+  readonly key: string | null;
+  readonly keyLen: string | null;
+  readonly rows: number | null;
+  readonly filtered: number | null;
+  readonly extra: string | null;
+  readonly cost: string | null;
+}
+
+export interface ClickHouseEstimate {
+  readonly parts: number;
+  readonly marks: number;
+  readonly rows: number;
+  readonly tables: readonly string[];
+}
+
+export interface ExplainResult {
+  readonly queryId: string;
+  readonly engine: EngineType;
+  readonly elapsedMs: number;
+  readonly format: 'mysql_json' | 'mysql_table' | 'clickhouse_plan' | 'duckdb_plan';
+  readonly warnings: readonly ExplainBadge[];
+  readonly positives: readonly ExplainBadge[];
+  readonly mysqlSteps: readonly MysqlExplainStep[];
+  readonly clickhouseEstimate: ClickHouseEstimate | null;
+  readonly planText: string | null;
+  readonly rawText: string;
+  readonly executedSql: string;
+}
+
+export interface TableStats {
+  readonly engine: EngineType;
+  readonly database: string;
+  readonly table: string;
+  readonly tableEngine: string | null;
+  readonly approxRows: number | null;
+  readonly exactRows: number | null;
+  readonly dataBytes: number | null;
+  readonly indexBytes: number | null;
+  readonly totalBytes: number | null;
+  readonly compressedBytes: number | null;
+  readonly uncompressedBytes: number | null;
+  readonly compressionRatio: number | null;
+  readonly activeParts: number | null;
+  readonly charsetOrCollation: string | null;
+  readonly partitionBy: string | null;
+  readonly orderBy: string | null;
+  readonly comment: string | null;
+  readonly elapsedMs: number;
+}
+
+export interface WorkspaceDraftTab {
+  readonly id: string;
+  readonly title: string;
+  readonly connectionId: string;
+  readonly database: string;
+  readonly sql: string;
+  readonly limit: number | null;
+  readonly scriptPath: string | null;
+  readonly isActive: boolean;
+}
+
+export interface WorkspaceDraftSnapshot {
+  readonly tabs: readonly WorkspaceDraftTab[];
+  readonly updatedAt: number;
+}
+
+export interface ClearLocalDataResult {
+  readonly clearedHistory: number;
+  readonly clearedDrafts: number;
+}

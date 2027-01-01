@@ -2,11 +2,14 @@ import { invoke } from '@tauri-apps/api/core';
 import type {
   AppError,
   BrowseTableRequest,
+  ClearLocalDataResult,
   ConnectionConfig,
   ConnectionTestResult,
   DatabaseInfo,
   EstimateTableRowsRequest,
   ExecuteQueryRequest,
+  ExplainQueryRequest,
+  ExplainResult,
   ExportQueryRequest,
   ExportSummary,
   QueryHistoryEntry,
@@ -20,6 +23,8 @@ import type {
   TableInfo,
   TableRowCountResult,
   TableSchema,
+  TableStats,
+  WorkspaceDraftSnapshot,
   WriteTextExportRequest,
 } from '@/types/ipc';
 import { READ_ONLY_BLOCKED_MSG, checkReadOnlySql } from '@/utils/sqlSafety';
@@ -510,4 +515,140 @@ export async function apiExportQueryToFile(req: ExportQueryRequest): Promise<Exp
 
 export async function apiWriteTextExportFile(req: WriteTextExportRequest): Promise<number> {
   return callLive('write_text_export_file', { req }, () => req.content.length);
+}
+
+// ---------------------------------------------------------------------------
+// EXPLAIN, Table Stats & Workspace SQL Draft Auto-Restore
+// ---------------------------------------------------------------------------
+
+export async function apiExplainQuery(req: ExplainQueryRequest): Promise<ExplainResult> {
+  return callLive('explain_query', { req }, () => {
+    const conn = mockConnections.find((c) => c.id === req.connectionId);
+    const engine = conn?.engine ?? 'mysql';
+    if (engine === 'clickhouse') {
+      const planText = [
+        `Expression (Projection)`,
+        `  ReadFromMergeTree (${req.database ?? 'analytics'}.dwd_sales_daily_ch)`,
+        `    Indexes:`,
+        `      PrimaryKey`,
+        `        Granules: 8/120`,
+      ].join('\n');
+      return {
+        queryId: req.queryId,
+        engine: 'clickhouse',
+        elapsedMs: 14,
+        format: 'clickhouse_plan',
+        warnings: [],
+        positives: [
+          { level: 'positive', label: 'PrimaryKey 剪枝命中 (8/120)', detail: '成功过滤无效数据颗粒' },
+        ],
+        mysqlSteps: [],
+        clickhouseEstimate: {
+          parts: 6,
+          marks: 8,
+          rows: 65536,
+          tables: [`${req.database ?? 'analytics'}.dwd_sales_daily_ch`],
+        },
+        planText,
+        rawText: `-- EXPLAIN ESTIMATE\nparts: 6, marks: 8, rows: 65536\n\n-- EXPLAIN PLAN indexes=1\n${planText}`,
+        executedSql: `EXPLAIN PLAN indexes=1 ${req.sql}`,
+      };
+    }
+    return {
+      queryId: req.queryId,
+      engine,
+      elapsedMs: 9,
+      format: 'mysql_json',
+      warnings: [{ level: 'danger', label: 'Using filesort · pipeline_jobs', detail: '触发排序' }],
+      positives: [{ level: 'positive', label: 'ref 命中索引 · pipeline_jobs', detail: 'idx_enabled' }],
+      mysqlSteps: [
+        {
+          id: '1',
+          selectType: 'SIMPLE',
+          table: 'pipeline_jobs',
+          accessType: 'ref',
+          possibleKeys: 'idx_enabled',
+          key: 'idx_enabled',
+          keyLen: '1',
+          rows: 42,
+          filtered: 100,
+          extra: 'Using filesort; Using where',
+          cost: '12.4',
+        },
+      ],
+      clickhouseEstimate: null,
+      planText: null,
+      rawText: JSON.stringify({ query_block: { select_id: 1, table: { table_name: 'pipeline_jobs', access_type: 'ref', key: 'idx_enabled' } } }, null, 2),
+      executedSql: `EXPLAIN FORMAT=JSON ${req.sql}`,
+    };
+  });
+}
+
+export async function apiGetTableStats(
+  connectionId: string,
+  database: string,
+  table: string,
+): Promise<TableStats> {
+  return callLive('get_table_stats', { connectionId, database, table }, () => {
+    const conn = mockConnections.find((c) => c.id === connectionId);
+    const engine = conn?.engine ?? 'mysql';
+    if (engine === 'clickhouse') {
+      return {
+        engine: 'clickhouse',
+        database,
+        table,
+        tableEngine: 'MergeTree',
+        approxRows: 12500000,
+        exactRows: 12500000,
+        dataBytes: 312 * 1024 * 1024,
+        indexBytes: null,
+        totalBytes: 312 * 1024 * 1024,
+        compressedBytes: 312 * 1024 * 1024,
+        uncompressedBytes: 1840 * 1024 * 1024,
+        compressionRatio: 5.9,
+        activeParts: 24,
+        charsetOrCollation: null,
+        partitionBy: 'toYYYYMM(event_date)',
+        orderBy: '(event_date, brand_name, sku_id)',
+        comment: '分析日表（示例数据）',
+        elapsedMs: 11,
+      };
+    }
+    return {
+      engine,
+      database,
+      table,
+      tableEngine: 'InnoDB',
+      approxRows: 18420,
+      exactRows: null,
+      dataBytes: 4 * 1024 * 1024,
+      indexBytes: 1536 * 1024,
+      totalBytes: 5632 * 1024,
+      compressedBytes: null,
+      uncompressedBytes: null,
+      compressionRatio: null,
+      activeParts: null,
+      charsetOrCollation: 'utf8mb4_unicode_ci',
+      partitionBy: null,
+      orderBy: null,
+      comment: '业务配置表（示例数据）',
+      elapsedMs: 8,
+    };
+  });
+}
+
+export async function apiLoadWorkspaceDrafts(): Promise<WorkspaceDraftSnapshot> {
+  return callLive('load_workspace_drafts', undefined, () => ({ tabs: [], updatedAt: 0 }));
+}
+
+export async function apiSaveWorkspaceDrafts(snapshot: WorkspaceDraftSnapshot): Promise<void> {
+  return callLive('save_workspace_drafts', { snapshot }, () => undefined);
+}
+
+export async function apiClearLocalHistoryAndDrafts(): Promise<ClearLocalDataResult> {
+  return callLive('clear_local_history_and_drafts', undefined, () => {
+    const h = mockHistory.length;
+    mockHistory.length = 0;
+    return { clearedHistory: h, clearedDrafts: 0 };
+  });
 }

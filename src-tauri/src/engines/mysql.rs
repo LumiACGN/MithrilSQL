@@ -11,16 +11,20 @@ use mysql_async::{Conn, OptsBuilder, Pool, PoolConstraints, PoolOpts, Row, SslOp
 use tokio::sync::RwLock;
 use tokio_util::sync::CancellationToken;
 
+use crate::engines::explain::{
+    parse_mysql_explain_json, parse_mysql_explain_table, validate_explainable_sql,
+};
 use crate::engines::limit::resolve_limit_policy;
 use crate::engines::DatabaseEngine;
 use crate::error::{AppError, AppResult, ErrorCode};
 use crate::export::ExportSink;
 use crate::models::{
     BrowseTableRequest, CachedColumnSnapshot, CachedDatabaseSnapshot, CachedTableSnapshot,
-    ColumnMeta, ColumnSchema, ConnectionConfig, ConnectionTestResult, DatabaseInfo,
-    EstimateTableRowsRequest, ExecuteQueryRequest, ExportSource, IndexSchema, LogicalType,
-    QueryResult, QueryResultKind, QueryStats, SchemaCacheSnapshot, TableBrowseResult, TableInfo,
-    TableRowCountResult, TableSchema,
+    ColumnMeta, ColumnSchema, ConnectionConfig, ConnectionTestResult, DatabaseInfo, EngineType,
+    EstimateTableRowsRequest, ExecuteQueryRequest, ExplainQueryRequest, ExplainResult,
+    ExportSource, IndexSchema, LogicalType, QueryResult, QueryResultKind, QueryStats,
+    SchemaCacheSnapshot, TableBrowseResult, TableInfo, TableRowCountResult, TableSchema,
+    TableStats,
 };
 
 const HARD_MAX_ROWS: usize = 50_000;
@@ -885,6 +889,157 @@ impl DatabaseEngine for MysqlEngine {
         Ok(TableRowCountResult {
             count,
             exact: true,
+            elapsed_ms: started.elapsed().as_millis() as u64,
+        })
+    }
+
+    async fn explain_query(
+        &self,
+        req: &ExplainQueryRequest,
+        cancel_token: CancellationToken,
+    ) -> AppResult<ExplainResult> {
+        let clean_sql = validate_explainable_sql(&req.sql)?;
+        let started = Instant::now();
+        let json_sql = format!("EXPLAIN FORMAT=JSON {clean_sql}");
+
+        match self
+            .stream_query(
+                &req.query_id,
+                req.database.as_deref(),
+                &json_sql,
+                None,
+                Some(10),
+                false,
+                cancel_token.clone(),
+            )
+            .await
+        {
+            Ok((res, _, _)) => {
+                let raw_json = res
+                    .rows
+                    .first()
+                    .and_then(|r| r.first())
+                    .and_then(|c| c.clone())
+                    .unwrap_or_default();
+                let (mysql_steps, warnings, positives) = parse_mysql_explain_json(&raw_json)?;
+                return Ok(ExplainResult {
+                    query_id: req.query_id.clone(),
+                    engine: EngineType::Mysql,
+                    elapsed_ms: started.elapsed().as_millis() as u64,
+                    format: "mysql_json".to_string(),
+                    warnings,
+                    positives,
+                    mysql_steps,
+                    clickhouse_estimate: None,
+                    plan_text: None,
+                    raw_text: raw_json,
+                    executed_sql: json_sql,
+                });
+            }
+            Err(err) if err.code == ErrorCode::Cancelled => return Err(err),
+            Err(err) if err.code != ErrorCode::SqlError => return Err(err),
+            Err(_) => {
+                // Fallback to classic EXPLAIN for older MySQL versions / unsupported statements.
+            }
+        }
+
+        let fallback_sql = format!("EXPLAIN {clean_sql}");
+        let (res, _, _) = self
+            .stream_query(
+                &req.query_id,
+                req.database.as_deref(),
+                &fallback_sql,
+                None,
+                Some(200),
+                false,
+                cancel_token,
+            )
+            .await?;
+        let (mysql_steps, warnings, positives) = parse_mysql_explain_table(&res.columns, &res.rows);
+        let mut raw_lines = Vec::with_capacity(res.rows.len() + 1);
+        raw_lines.push(
+            res.columns
+                .iter()
+                .map(|c| c.name.as_str())
+                .collect::<Vec<_>>()
+                .join("\t"),
+        );
+        for row in &res.rows {
+            raw_lines.push(
+                row.iter()
+                    .map(|c| c.as_deref().unwrap_or("NULL"))
+                    .collect::<Vec<_>>()
+                    .join("\t"),
+            );
+        }
+
+        Ok(ExplainResult {
+            query_id: req.query_id.clone(),
+            engine: EngineType::Mysql,
+            elapsed_ms: started.elapsed().as_millis() as u64,
+            format: "mysql_table".to_string(),
+            warnings,
+            positives,
+            mysql_steps,
+            clickhouse_estimate: None,
+            plan_text: None,
+            raw_text: raw_lines.join("\n"),
+            executed_sql: fallback_sql,
+        })
+    }
+
+    async fn get_table_stats(&self, database: &str, table: &str) -> AppResult<TableStats> {
+        let started = Instant::now();
+        let mut conn = self.get_conn().await?;
+        let row: Option<Row> = conn
+            .exec_first(
+                "SELECT ENGINE, TABLE_ROWS, DATA_LENGTH, INDEX_LENGTH, TABLE_COLLATION, TABLE_COMMENT
+                 FROM information_schema.TABLES
+                 WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
+                 LIMIT 1",
+                (database, table),
+            )
+            .await
+            .map_err(map_mysql_err)?;
+
+        let Some(r) = row else {
+            return Err(AppError::new(
+                ErrorCode::NotFound,
+                format!("Table '{database}'.'{table}' not found"),
+            ));
+        };
+
+        let table_engine = row_str(&r, 0);
+        let approx_rows = row_str(&r, 1).and_then(|s| s.parse::<u64>().ok());
+        let data_bytes = row_str(&r, 2).and_then(|s| s.parse::<u64>().ok());
+        let index_bytes = row_str(&r, 3).and_then(|s| s.parse::<u64>().ok());
+        let total_bytes = match (data_bytes, index_bytes) {
+            (Some(d), Some(i)) => Some(d.saturating_add(i)),
+            (Some(d), None) => Some(d),
+            (None, Some(i)) => Some(i),
+            (None, None) => None,
+        };
+        let charset_or_collation = row_str(&r, 4);
+        let comment = row_str(&r, 5).filter(|s| !s.is_empty());
+
+        Ok(TableStats {
+            engine: EngineType::Mysql,
+            database: database.to_string(),
+            table: table.to_string(),
+            table_engine,
+            approx_rows,
+            exact_rows: None,
+            data_bytes,
+            index_bytes,
+            total_bytes,
+            compressed_bytes: None,
+            uncompressed_bytes: None,
+            compression_ratio: None,
+            active_parts: None,
+            charset_or_collation,
+            partition_by: None,
+            order_by: None,
+            comment,
             elapsed_ms: started.elapsed().as_millis() as u64,
         })
     }

@@ -28,6 +28,7 @@ import ResultPaginationBar from './ResultPaginationBar.vue';
 import ColumnJumpPopover from './ColumnJumpPopover.vue';
 import RecordVerticalView from './RecordVerticalView.vue';
 import ExportModal from './ExportModal.vue';
+import ExplainPlanView from './ExplainPlanView.vue';
 
 const ui = useUiStore();
 const workspace = useWorkspaceStore();
@@ -284,6 +285,27 @@ onBeforeUnmount(() => {
           @click="tab.activeSubTab = 'quickSchema'"
         >
           <span>表结构快览</span>
+        </button>
+
+        <button
+          v-if="tab.mode === 'sql'"
+          type="button"
+          class="h-full px-2.5 border-b-[1.5px] flex items-center gap-1.5 transition-colors shrink-0"
+          :class="
+            tab.activeSubTab === 'explain'
+              ? 'border-[var(--accent)] text-[var(--text-primary)] font-medium'
+              : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+          "
+          @click="tab.activeSubTab = 'explain'"
+        >
+          <span>执行计划</span>
+          <span
+            v-if="workspace.activeExplain && workspace.activeExplain.warnings.length > 0"
+            class="text-[9.5px] px-1.5 py-[0.5px] rounded-full font-mono-code"
+            style="color: var(--env-prod); background-color: var(--env-prod-soft);"
+          >
+            {{ workspace.activeExplain.warnings.length }}
+          </span>
         </button>
 
         <!-- Snapshot Refresh Button -->
@@ -659,6 +681,13 @@ onBeforeUnmount(() => {
           </span>
         </div>
       </div>
+
+      <!-- EXPLAIN Execution Plan -->
+      <ExplainPlanView
+        v-else-if="tab.activeSubTab === 'explain'"
+        :plan="workspace.activeExplain"
+        :is-running="tab.isRunning"
+      />
 
       <!-- Quick Schema Snapshot -->
       <div
