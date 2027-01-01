@@ -30,6 +30,7 @@ const READ_ONLY_LEADS = new Set([
   'DESC',
   'EXPLAIN',
   'USE',
+  'PRAGMA',
   'SUMMARIZE',
   'FROM',
   'VALUES',
@@ -50,6 +51,9 @@ const WRITE_OR_DDL_KEYWORDS = new Set([
   'COPY',
   'ATTACH',
   'DETACH',
+  'INSTALL',
+  'LOAD',
+  'EXPORT',
   'GRANT',
   'REVOKE',
 ]);
@@ -275,6 +279,14 @@ export function checkReadOnlySql(sql: string): { allowed: boolean; reason?: stri
       }
     } else if (first.value === 'SELECT') {
       if (hasSelectSideEffect(depth0)) {
+        return { allowed: false, reason: READ_ONLY_BLOCKED_MSG };
+      }
+    } else if (first.value === 'PRAGMA') {
+      const hasAssignment = depth0.some((t) => t.kind === 'op' && t.value === '=');
+      const hasWrite = depth0
+        .slice(1)
+        .some((t) => t.kind === 'word' && WRITE_OR_DDL_KEYWORDS.has(t.value));
+      if (hasAssignment || hasWrite) {
         return { allowed: false, reason: READ_ONLY_BLOCKED_MSG };
       }
     } else if (first.value === 'EXPLAIN') {

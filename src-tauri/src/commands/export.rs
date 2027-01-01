@@ -70,8 +70,11 @@ pub async fn export_query_to_file(
 ) -> AppResult<ExportSummary> {
     let output_path = validate_output_path(&req.output_path)?.to_path_buf();
 
-    // Enforce read-only guard on free-SQL exports as final backend barrier.
+    // Enforce read-only guard on free-SQL exports as final backend barrier,
+    // and capture the connection engine for dialect-aware SQL INSERT escaping.
+    let mut conn_engine = crate::models::EngineType::Mysql;
     if let Some(conn) = state.sqlite.get_connection(&req.connection_id)? {
+        conn_engine = conn.engine;
         if conn.read_only_guard {
             if let ExportSource::Sql { ref sql, .. } = req.source {
                 crate::engines::guard::check_read_only_sql(sql)?;
@@ -87,9 +90,10 @@ pub async fn export_query_to_file(
     let export_id = req.export_id.clone();
     let app_for_progress = app.clone();
     let id_for_progress = export_id.clone();
-    let sink = Arc::new(Mutex::new(ExportSink::new(
+    let sink = Arc::new(Mutex::new(ExportSink::new_for_engine(
         file,
         req.options,
+        conn_engine,
         move |rows_written, bytes_written, elapsed_ms| {
             let _ = app_for_progress.emit(
                 PROGRESS_EVENT_NAME,

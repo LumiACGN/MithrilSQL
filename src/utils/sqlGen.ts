@@ -1,7 +1,8 @@
+import { ENGINE_META } from '@/types/connection';
 import type { EngineType } from '@/types/ipc';
 
 export function escapeIdentForEngine(ident: string, engine: EngineType): string {
-  if (engine === 'duckdb') {
+  if (ENGINE_META[engine].quoteStyle === 'doubleQuote') {
     return `"${ident.replace(/"/g, '""')}"`;
   }
   return `\`${ident.replace(/`/g, '``')}\``;

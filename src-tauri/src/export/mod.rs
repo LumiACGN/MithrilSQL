@@ -4,7 +4,7 @@ use std::fs::File;
 use std::time::{Duration, Instant};
 
 use crate::error::AppResult;
-use crate::models::{ColumnMeta, ExportOptions};
+use crate::models::{ColumnMeta, EngineType, ExportOptions};
 
 pub use writer::StreamingExporter;
 
@@ -27,9 +27,18 @@ impl ExportSink {
         options: ExportOptions,
         on_progress: impl FnMut(u64, u64, u64) + Send + 'static,
     ) -> Self {
+        Self::new_for_engine(file, options, EngineType::Mysql, on_progress)
+    }
+
+    pub fn new_for_engine(
+        file: File,
+        options: ExportOptions,
+        engine: EngineType,
+        on_progress: impl FnMut(u64, u64, u64) + Send + 'static,
+    ) -> Self {
         let now = Instant::now();
         Self {
-            exporter: Some(StreamingExporter::new(file, options)),
+            exporter: Some(StreamingExporter::new_for_engine(file, options, engine)),
             started: now,
             last_emit: now,
             last_emit_rows: 0,

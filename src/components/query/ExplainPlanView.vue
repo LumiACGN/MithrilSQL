@@ -221,8 +221,8 @@ async function copyRaw() {
           style="background-color: var(--bg-surface); border-color: var(--border-subtle);"
         >{{ plan.rawText }}</pre>
 
-        <!-- MySQL Structured Plan Table -->
-        <template v-else-if="plan.engine === 'mysql'">
+        <!-- Structured Table Plan (e.g. MySQL EXPLAIN JSON / table fallback) -->
+        <template v-else-if="plan.format === 'mysql_json' || plan.format === 'mysql_table' || plan.mysqlSteps.length > 0">
           <div
             v-if="plan.mysqlSteps.length > 0"
             class="rounded-lg border overflow-x-auto"
@@ -300,8 +300,8 @@ async function copyRaw() {
           >{{ plan.rawText }}</pre>
         </template>
 
-        <!-- ClickHouse ESTIMATE + PLAN indexes=1 -->
-        <template v-else-if="plan.engine === 'clickhouse'">
+        <!-- Columnar Estimate + Index Pruning Plan (e.g. ClickHouse) -->
+        <template v-else-if="plan.clickhouseEstimate !== null || plan.format === 'clickhouse_plan'">
           <div
             v-if="plan.clickhouseEstimate"
             class="grid grid-cols-1 sm:grid-cols-3 gap-2.5"
@@ -311,7 +311,7 @@ async function copyRaw() {
               style="background-color: var(--bg-surface); border-color: var(--border-subtle);"
             >
               <div class="flex items-center gap-1.5 text-[10.5px] text-[var(--text-muted)]">
-                <Layers class="w-3 h-3" style="color: var(--engine-ch);" />
+                <Layers class="w-3 h-3" style="color: var(--engine-clickhouse);" />
                 <span>预估扫描 Parts</span>
               </div>
               <div class="mt-1 text-[18px] font-mono-code font-semibold text-[var(--text-primary)]">

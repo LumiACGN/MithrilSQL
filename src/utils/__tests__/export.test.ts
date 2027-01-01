@@ -78,6 +78,15 @@ describe('export formatters', () => {
     expect(sql).toBe(
       "INSERT INTO `app`.`user``s` (`id`, `name`, `amount`, `active`) VALUES\n  (9007199254740993, '你好, \"世界\"\\n第二行', 12345.67, TRUE),\n  (42, NULL, NULL, FALSE);\nINSERT INTO `app`.`user``s` (`id`, `name`, `amount`, `active`) VALUES\n  (7, 'O''Brien\t\\\\x', 0.99, TRUE);\n",
     );
+
+    const duckSql = formatResultAsInsertSql(SAMPLE, [2], {
+      tableName: 'app.user"s',
+      batchSize: 10,
+      engine: 'duckdb',
+    });
+    expect(duckSql).toBe(
+      'INSERT INTO "app"."user""s" ("id", "name", "amount", "active") VALUES\n  (7, \'O\'\'Brien\t\\x\', 0.99, TRUE);\n',
+    );
   });
 
   it('formats byte sizes readably', () => {

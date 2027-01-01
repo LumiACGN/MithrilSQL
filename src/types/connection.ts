@@ -5,6 +5,15 @@ export interface EngineMeta {
   readonly label: string;
   readonly colorVar: string;
   readonly softVar: string;
+  readonly isEmbedded: boolean;
+  readonly defaultEnv: EnvTag;
+  readonly defaultHost: string;
+  readonly defaultPort: number;
+  readonly defaultUsername: string;
+  readonly defaultDatabase: string;
+  readonly quoteStyle: 'backtick' | 'doubleQuote';
+  readonly backslashEscapesStrings: boolean;
+  readonly codemirrorDialect: 'mysql' | 'postgres' | 'standard';
 }
 
 export const ENGINE_META: Record<EngineType, EngineMeta> = {
@@ -13,25 +22,52 @@ export const ENGINE_META: Record<EngineType, EngineMeta> = {
     label: 'MySQL',
     colorVar: 'var(--engine-mysql)',
     softVar: 'var(--engine-mysql-soft)',
+    isEmbedded: false,
+    defaultEnv: 'dev',
+    defaultHost: '127.0.0.1',
+    defaultPort: 3306,
+    defaultUsername: 'root',
+    defaultDatabase: '',
+    quoteStyle: 'backtick',
+    backslashEscapesStrings: true,
+    codemirrorDialect: 'mysql',
   },
   clickhouse: {
     short: 'CH',
     label: 'ClickHouse',
     colorVar: 'var(--engine-clickhouse)',
     softVar: 'var(--engine-clickhouse-soft)',
+    isEmbedded: false,
+    defaultEnv: 'dev',
+    defaultHost: '127.0.0.1',
+    defaultPort: 8123,
+    defaultUsername: 'default',
+    defaultDatabase: '',
+    quoteStyle: 'backtick',
+    backslashEscapesStrings: true,
+    codemirrorDialect: 'standard',
   },
   duckdb: {
     short: 'DK',
     label: 'DuckDB',
     colorVar: 'var(--engine-duckdb)',
     softVar: 'var(--engine-duckdb-soft)',
+    isEmbedded: true,
+    defaultEnv: 'local',
+    defaultHost: ':memory:',
+    defaultPort: 0,
+    defaultUsername: '',
+    defaultDatabase: 'main',
+    quoteStyle: 'doubleQuote',
+    backslashEscapesStrings: false,
+    codemirrorDialect: 'postgres',
   },
 };
 
 export function formatConnectionEndpoint(
   conn: Pick<ConnectionConfig, 'engine' | 'host' | 'port'>,
 ): string {
-  return conn.engine === 'duckdb' ? conn.host || ':memory:' : `${conn.host}:${conn.port}`;
+  return ENGINE_META[conn.engine].isEmbedded ? conn.host || ':memory:' : `${conn.host}:${conn.port}`;
 }
 
 export interface EnvMeta {

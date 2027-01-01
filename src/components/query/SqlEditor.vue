@@ -36,6 +36,7 @@ import {
   type ViewUpdate,
 } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
+import { ENGINE_META } from '@/types/connection';
 import type { EngineType } from '@/types/ipc';
 import type { ThemeMode } from '@/stores/ui';
 import { querySchemaCompletions } from '@/composables/useSchemaIndex';
@@ -122,8 +123,9 @@ function makeThemeExtension(mode: ThemeMode) {
 }
 
 function makeSqlExtension(engine: EngineType) {
+  const dialectKind = ENGINE_META[engine].codemirrorDialect;
   return sqlLang({
-    dialect: engine === 'mysql' ? MySQL : engine === 'duckdb' ? PostgreSQL : StandardSQL,
+    dialect: dialectKind === 'mysql' ? MySQL : dialectKind === 'postgres' ? PostgreSQL : StandardSQL,
     upperCaseKeywords: false,
   });
 }

@@ -19,10 +19,10 @@ pub fn validate_explainable_sql(sql: &str) -> AppResult<String> {
     }
 
     let first_word = extract_first_keyword(trimmed);
-    if !matches!(first_word.as_str(), "SELECT" | "WITH") {
+    if !matches!(first_word.as_str(), "SELECT" | "WITH" | "FROM") {
         return Err(AppError::new(
             ErrorCode::SqlError,
-            "EXPLAIN 仅支持 SELECT 或 WITH 查询语句",
+            "EXPLAIN 仅支持 SELECT、WITH 或 DuckDB FROM 查询语句",
         ));
     }
     Ok(trimmed.to_string())
@@ -512,6 +512,8 @@ mod tests {
         assert_eq!(ok, "-- comment\n  /* multi */ SELECT * FROM t");
         let with_ok = validate_explainable_sql("WITH cte AS (SELECT 1) SELECT * FROM cte").unwrap();
         assert!(with_ok.starts_with("WITH"));
+        let from_ok = validate_explainable_sql("FROM 'events.parquet' WHERE id > 1").unwrap();
+        assert!(from_ok.starts_with("FROM"));
         assert!(validate_explainable_sql("DELETE FROM t WHERE id = 1").is_err());
         assert!(validate_explainable_sql("SHOW TABLES").is_err());
         assert!(validate_explainable_sql("SELECT 1; DROP TABLE t").is_err());

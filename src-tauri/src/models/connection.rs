@@ -1,11 +1,48 @@
 use serde::{Deserialize, Serialize};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EngineQuoteStyle {
+    Backtick,
+    DoubleQuote,
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum EngineType {
     Mysql,
     Clickhouse,
     Duckdb,
+}
+
+impl EngineType {
+    /// True for local embedded engines (no network host, port, password, or SSH tunnel).
+    pub fn is_embedded(self) -> bool {
+        matches!(self, EngineType::Duckdb)
+    }
+
+    pub fn supports_ssh_tunnel(self) -> bool {
+        !self.is_embedded()
+    }
+
+    pub fn quote_style(self) -> EngineQuoteStyle {
+        match self {
+            EngineType::Duckdb => EngineQuoteStyle::DoubleQuote,
+            EngineType::Mysql | EngineType::Clickhouse => EngineQuoteStyle::Backtick,
+        }
+    }
+
+    /// MySQL and ClickHouse interpret backslash escapes inside single-quoted string literals;
+    /// DuckDB / ANSI SQL treats backslashes literally.
+    pub fn backslash_escapes_strings(self) -> bool {
+        matches!(self, EngineType::Mysql | EngineType::Clickhouse)
+    }
+
+    pub fn escape_ident(self, ident: &str) -> String {
+        match self.quote_style() {
+            EngineQuoteStyle::Backtick => format!("`{}`", ident.replace('`', "``")),
+            EngineQuoteStyle::DoubleQuote => format!("\"{}\"", ident.replace('"', "\"\"")),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

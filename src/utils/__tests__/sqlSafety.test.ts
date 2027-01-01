@@ -10,6 +10,9 @@ describe('sqlSafety — read-only guard', () => {
     expect(checkReadOnlySql('DESCRIBE orders').allowed).toBe(true);
     expect(checkReadOnlySql('EXPLAIN SELECT 1').allowed).toBe(true);
     expect(checkReadOnlySql('USE app_core').allowed).toBe(true);
+    expect(checkReadOnlySql("PRAGMA table_info('users')").allowed).toBe(true);
+    expect(checkReadOnlySql('PRAGMA database_size').allowed).toBe(true);
+    expect(checkReadOnlySql('SUMMARIZE SELECT * FROM events').allowed).toBe(true);
   });
 
   it('blocks multi-line commented DELETE, writes, CTE DML, and multi-statement smuggling', () => {
@@ -20,6 +23,11 @@ describe('sqlSafety — read-only guard', () => {
       'TRUNCATE TABLE users',
       'WITH cte AS (SELECT 1) DELETE FROM users',
       'SELECT 1; DROP TABLE users',
+      'PRAGMA threads = 4',
+      "PRAGMA memory_limit='2GB'",
+      'INSTALL httpfs',
+      'LOAD httpfs',
+      "EXPORT DATABASE '/tmp/out'",
     ];
     for (const sql of blocked) {
       const res = checkReadOnlySql(sql);

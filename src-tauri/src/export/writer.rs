@@ -1,7 +1,7 @@
 use std::io::{self, BufWriter, Write};
 
 use crate::error::{AppError, AppResult, ErrorCode};
-use crate::models::{ColumnMeta, ExportFormat, ExportOptions, LogicalType, NullMode};
+use crate::models::{ColumnMeta, EngineType, ExportFormat, ExportOptions, LogicalType, NullMode};
 
 const UTF8_BOM: &[u8] = &[0xEF, 0xBB, 0xBF];
 const WRITER_BUF_CAPACITY: usize = 64 * 1024;
@@ -84,11 +84,7 @@ fn write_tsv_field<W: Write>(out: &mut W, value: &str) -> io::Result<()> {
     out.write_all(&bytes[start..])
 }
 
-fn escape_backtick_ident(name: &str) -> String {
-    format!("`{}`", name.replace('`', "``"))
-}
-
-fn escape_table_name(table_name: &str) -> String {
+fn escape_table_name(table_name: &str, engine: EngineType) -> String {
     let trimmed = table_name.trim();
     let effective = if trimmed.is_empty() {
         "target_table"
@@ -99,7 +95,7 @@ fn escape_table_name(table_name: &str) -> String {
         .split('.')
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(escape_backtick_ident)
+        .map(|part| engine.escape_ident(part))
         .collect::<Vec<_>>()
         .join(".")
 }
@@ -217,6 +213,7 @@ fn write_sql_literal<W: Write>(
     out: &mut W,
     value: Option<&str>,
     col: Option<&ColumnMeta>,
+    backslash_escapes: bool,
 ) -> io::Result<()> {
     let Some(s) = value else {
         return out.write_all(b"NULL");
@@ -240,13 +237,20 @@ fn write_sql_literal<W: Write>(
     let bytes = s.as_bytes();
     let mut start = 0;
     for (i, &b) in bytes.iter().enumerate() {
-        let rep: Option<&[u8]> = match b {
-            b'\\' => Some(b"\\\\"),
-            b'\'' => Some(b"''"),
-            b'\0' => Some(b"\\0"),
-            b'\r' => Some(b"\\r"),
-            b'\n' => Some(b"\\n"),
-            _ => None,
+        let rep: Option<&[u8]> = if backslash_escapes {
+            match b {
+                b'\\' => Some(b"\\\\"),
+                b'\'' => Some(b"''"),
+                b'\0' => Some(b"\\0"),
+                b'\r' => Some(b"\\r"),
+                b'\n' => Some(b"\\n"),
+                _ => None,
+            }
+        } else {
+            match b {
+                b'\'' => Some(b"''"),
+                _ => None,
+            }
         };
         if let Some(r) = rep {
             out.write_all(&bytes[start..i])?;
@@ -261,6 +265,7 @@ fn write_sql_literal<W: Write>(
 pub struct StreamingExporter<W: Write> {
     out: CountingWriter<W>,
     options: ExportOptions,
+    engine: EngineType,
     columns: Vec<ColumnMeta>,
     header_written: bool,
     rows_written: u64,
@@ -271,10 +276,18 @@ pub struct StreamingExporter<W: Write> {
 
 impl<W: Write> StreamingExporter<W> {
     pub fn new(inner: W, options: ExportOptions) -> Self {
-        let sql_table = escape_table_name(options.sql_table_name.as_deref().unwrap_or("target_table"));
+        Self::new_for_engine(inner, options, EngineType::Mysql)
+    }
+
+    pub fn new_for_engine(inner: W, options: ExportOptions, engine: EngineType) -> Self {
+        let sql_table = escape_table_name(
+            options.sql_table_name.as_deref().unwrap_or("target_table"),
+            engine,
+        );
         Self {
             out: CountingWriter::new(inner),
             options,
+            engine,
             columns: Vec::new(),
             header_written: false,
             rows_written: 0,
@@ -332,7 +345,7 @@ impl<W: Write> StreamingExporter<W> {
             ExportFormat::SqlInsert => {
                 self.sql_col_list = columns
                     .iter()
-                    .map(|c| escape_backtick_ident(&c.name))
+                    .map(|c| self.engine.escape_ident(&c.name))
                     .collect::<Vec<_>>()
                     .join(", ");
             }
@@ -432,7 +445,13 @@ impl<W: Write> StreamingExporter<W> {
                     }
                     let col = self.columns.get(i);
                     let val = cells.get(i).and_then(|c| c.as_deref());
-                    write_sql_literal(&mut self.out, val, col).map_err(map_io_err)?;
+                    write_sql_literal(
+                        &mut self.out,
+                        val,
+                        col,
+                        self.engine.backslash_escapes_strings(),
+                    )
+                    .map_err(map_io_err)?;
                 }
                 self.out.write_all(b")").map_err(map_io_err)?;
                 self.sql_batch_count += 1;
@@ -691,6 +710,32 @@ mod tests {
         assert_eq!(
             text,
             "INSERT INTO `app`.`user``s` (`id`, `name`, `amount`, `active`) VALUES\n  (1, 'O''Brien\\\\x', 12.34, TRUE),\n  (2, NULL, NULL, FALSE);\nINSERT INTO `app`.`user``s` (`id`, `name`, `amount`, `active`) VALUES\n  (3, 'line1\\nline2', 9.99, TRUE);\n"
+        );
+    }
+
+    #[test]
+    fn sql_insert_uses_double_quotes_and_ansi_strings_for_duckdb() {
+        let mut buf = Vec::new();
+        let mut exp = StreamingExporter::new_for_engine(
+            &mut buf,
+            ExportOptions {
+                format: ExportFormat::SqlInsert,
+                include_bom: false,
+                include_header: true,
+                null_mode: NullMode::Empty,
+                json_preserve_big_numbers: true,
+                sql_table_name: Some("app.user\"s".to_string()),
+                sql_batch_size: 10,
+            },
+            EngineType::Duckdb,
+        );
+        exp.write_header(&sample_cols()[..2]).unwrap();
+        exp.write_row(&[Some("1".into()), Some(r"C:\data\O'Brien".into())])
+            .unwrap();
+        exp.finish().unwrap();
+        assert_eq!(
+            String::from_utf8(buf).unwrap(),
+            "INSERT INTO \"app\".\"user\"\"s\" (\"id\", \"name\") VALUES\n  (1, 'C:\\data\\O''Brien');\n"
         );
     }
 

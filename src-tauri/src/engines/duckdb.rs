@@ -1346,6 +1346,26 @@ impl DatabaseEngine for DuckDbEngine {
                 .flatten()
                 .filter(|s| !s.is_empty());
 
+            let storage_bytes: Option<u64> = if !is_in_memory_target(&cfg.host) && est_rows.is_some() {
+                let target_tbl = if schema == "main" {
+                    table.clone()
+                } else {
+                    format!("{schema}.{table}")
+                };
+                let size_sql = format!(
+                    "SELECT CAST(COUNT(DISTINCT block_id) AS BIGINT) * COALESCE((SELECT block_size FROM pragma_database_size() LIMIT 1), 262144) \
+                     FROM pragma_storage_info({}) WHERE block_id >= 0",
+                    quote_literal(&target_tbl),
+                );
+                conn.query_row(&size_sql, [], |r| r.get::<_, Option<i64>>(0))
+                    .ok()
+                    .flatten()
+                    .filter(|&b| b > 0)
+                    .map(|b| b as u64)
+            } else {
+                None
+            };
+
             Ok(TableStats {
                 engine: EngineType::Duckdb,
                 database: schema,
@@ -1353,9 +1373,9 @@ impl DatabaseEngine for DuckDbEngine {
                 table_engine,
                 approx_rows: est_rows,
                 exact_rows: None,
-                data_bytes: None,
+                data_bytes: storage_bytes,
                 index_bytes: None,
-                total_bytes: None,
+                total_bytes: storage_bytes,
                 compressed_bytes: None,
                 uncompressed_bytes: None,
                 compression_ratio: None,

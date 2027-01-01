@@ -187,7 +187,7 @@ function keyBadgeStyle(role: string | null): Record<string, string> {
             {{ (tableStats.exactRows ?? tableStats.approxRows ?? 0).toLocaleString() }}
           </span>
         </div>
-        <div v-if="tableStats.engine === 'clickhouse' && tableStats.compressedBytes !== null" class="flex items-center gap-1.5">
+        <div v-if="tableStats.compressedBytes !== null" class="flex items-center gap-1.5">
           <span class="text-[var(--text-muted)]">压缩体积</span>
           <span style="color: var(--accent);">{{ formatBytes(tableStats.compressedBytes) }}</span>
           <template v-if="tableStats.uncompressedBytes !== null">

@@ -85,7 +85,7 @@ impl AppState {
         // Open SSH tunnel transparently before creating engine pool
         let mut effective_cfg = config.clone();
         let mut tunnel_id: Option<String> = None;
-        if config.engine != EngineType::Duckdb {
+        if config.engine.supports_ssh_tunnel() {
             if let Some(ssh_cfg) = config.ssh.as_ref().filter(|s| s.enabled) {
                 let ssh_secret = keyring::get_ssh_secret(connection_id).unwrap_or(None);
                 let endpoint = self

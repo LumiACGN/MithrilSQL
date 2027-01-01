@@ -32,6 +32,7 @@ import {
   formatResultAsJsonl,
   formatResultAsTsv,
 } from '@/utils/export';
+import { useConnectionsStore } from '@/stores/connections';
 import { useUiStore } from '@/stores/ui';
 
 const props = defineProps<{
@@ -46,6 +47,7 @@ const emit = defineEmits<{
 }>();
 
 const ui = useUiStore();
+const connStore = useConnectionsStore();
 
 type ExportMode = 'current' | 'stream';
 
@@ -162,11 +164,14 @@ function buildCurrentContent(): string {
       return formatResultAsJson(props.result, indices, {
         preserveBigNumbers: jsonPreserveBigNumbers.value,
       });
-    case 'sqlInsert':
+    case 'sqlInsert': {
+      const engine = connStore.getById(props.tab.connectionId)?.engine ?? 'mysql';
       return formatResultAsInsertSql(props.result, indices, {
         tableName: sqlTableName.value,
         batchSize: sqlBatchSize.value,
+        engine,
       });
+    }
   }
 }
 

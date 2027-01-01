@@ -142,6 +142,15 @@ fn tokenize_statements(sql: &str) -> Vec<Vec<DepthToken>> {
             continue;
         }
 
+        if b == b'=' && depth == 0 {
+            current.push(DepthToken {
+                word: "=".to_string(),
+                depth,
+            });
+            i += 1;
+            continue;
+        }
+
         if b.is_ascii_alphabetic() || b == b'_' {
             let start = i;
             i += 1;
@@ -183,6 +192,9 @@ fn contains_write_keyword(tokens: &[DepthToken]) -> bool {
                     | "COPY"
                     | "ATTACH"
                     | "DETACH"
+                    | "INSTALL"
+                    | "LOAD"
+                    | "EXPORT"
                     | "GRANT"
                     | "REVOKE"
             )
@@ -215,6 +227,7 @@ pub fn check_read_only_sql(sql: &str) -> Result<(), AppError> {
                 | "DESC"
                 | "EXPLAIN"
                 | "USE"
+                | "PRAGMA"
                 | "SUMMARIZE"
                 | "FROM"
                 | "VALUES"
@@ -232,6 +245,11 @@ pub fn check_read_only_sql(sql: &str) -> Result<(), AppError> {
             }
             "SELECT" => {
                 if has_select_side_effect(&tokens) {
+                    return Err(read_only_error());
+                }
+            }
+            "PRAGMA" => {
+                if tokens.iter().any(|t| t.word == "=") || contains_write_keyword(&tokens[1..]) {
                     return Err(read_only_error());
                 }
             }
@@ -264,6 +282,8 @@ mod tests {
         assert!(check_read_only_sql("EXPLAIN SELECT * FROM users").is_ok());
         assert!(check_read_only_sql("USE app_core").is_ok());
         assert!(check_read_only_sql("SUMMARIZE SELECT * FROM events").is_ok());
+        assert!(check_read_only_sql("PRAGMA table_info('users')").is_ok());
+        assert!(check_read_only_sql("PRAGMA database_size").is_ok());
     }
 
     #[test]
@@ -281,6 +301,11 @@ mod tests {
             "SELECT * FROM users INTO OUTFILE '/tmp/x'",
             "SELECT * FROM users FOR UPDATE",
             "EXPLAIN ANALYZE DELETE FROM users WHERE id = 1",
+            "PRAGMA threads = 4",
+            "PRAGMA memory_limit='2GB'",
+            "INSTALL httpfs",
+            "LOAD httpfs",
+            "EXPORT DATABASE '/tmp/out'",
         ];
         for sql in cases {
             let err = check_read_only_sql(sql).expect_err(&format!("expected block for: {sql}"));

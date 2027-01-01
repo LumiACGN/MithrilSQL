@@ -2,7 +2,7 @@
 import { computed, reactive, ref, watch } from 'vue';
 import { ChevronDown, FolderOpen, KeyRound, Lock, PlugZap, ShieldCheck, Trash2, X } from 'lucide-vue-next';
 import type { AppError, EngineType, EnvTag, SaveConnectionRequest, SshAuthType } from '@/types/ipc';
-import { ENV_META } from '@/types/connection';
+import { ENGINE_META, ENV_META } from '@/types/connection';
 import { apiResetSshHostKey, apiTestConnection, isTauriRuntime } from '@/api/tauri';
 import { useConnectionsStore } from '@/stores/connections';
 import { useUiStore } from '@/stores/ui';
@@ -70,15 +70,16 @@ watch(
       sshExpanded.value = form.sshEnabled;
     } else {
       const initEngine = ui.newConnectionEngine;
+      const meta = ENGINE_META[initEngine];
       form.id = '';
       form.name = '';
       form.engine = initEngine;
-      form.env = initEngine === 'duckdb' ? 'local' : 'dev';
-      form.host = initEngine === 'duckdb' ? ':memory:' : '127.0.0.1';
-      form.port = initEngine === 'clickhouse' ? 8123 : initEngine === 'duckdb' ? 0 : 3306;
-      form.username = initEngine === 'clickhouse' ? 'default' : initEngine === 'duckdb' ? '' : 'root';
+      form.env = meta.defaultEnv;
+      form.host = meta.defaultHost;
+      form.port = meta.defaultPort;
+      form.username = meta.defaultUsername;
       form.password = '';
-      form.defaultDatabase = initEngine === 'duckdb' ? 'main' : '';
+      form.defaultDatabase = meta.defaultDatabase;
       form.useTls = false;
       form.readOnlyGuard = false;
       form.sshEnabled = false;
@@ -93,25 +94,26 @@ watch(
   },
 );
 
-const isDuckdb = computed(() => form.engine === 'duckdb');
+const isDuckdb = computed(() => ENGINE_META[form.engine].isEmbedded);
 
 function setEngine(engine: EngineType) {
+  const meta = ENGINE_META[engine];
   form.engine = engine;
   if (!form.id) {
-    if (engine === 'duckdb') {
-      form.env = 'local';
-      form.host = ':memory:';
-      form.port = 0;
-      form.username = '';
-      form.defaultDatabase = 'main';
+    if (meta.isEmbedded) {
+      form.env = meta.defaultEnv;
+      form.host = meta.defaultHost;
+      form.port = meta.defaultPort;
+      form.username = meta.defaultUsername;
+      form.defaultDatabase = meta.defaultDatabase;
       form.useTls = false;
       form.sshEnabled = false;
       sshExpanded.value = false;
     } else {
-      form.host = form.host === ':memory:' || !form.host ? '127.0.0.1' : form.host;
-      form.port = engine === 'clickhouse' ? 8123 : 3306;
-      form.username = engine === 'clickhouse' ? 'default' : 'root';
-      if (form.defaultDatabase === 'main') form.defaultDatabase = '';
+      form.host = form.host === ':memory:' || !form.host ? meta.defaultHost : form.host;
+      form.port = meta.defaultPort;
+      form.username = meta.defaultUsername;
+      if (form.defaultDatabase === 'main') form.defaultDatabase = meta.defaultDatabase;
     }
   }
 }
@@ -187,11 +189,11 @@ function buildPayload(): SaveConnectionRequest {
     engine: form.engine,
     env: form.env,
     color: null,
-    host: duck ? (form.host.trim() || ':memory:') : form.host.trim(),
-    port: duck ? 0 : Number(form.port) || (form.engine === 'clickhouse' ? 8123 : 3306),
+    host: duck ? (form.host.trim() || ENGINE_META[form.engine].defaultHost) : form.host.trim(),
+    port: duck ? 0 : Number(form.port) || ENGINE_META[form.engine].defaultPort,
     username: duck ? '' : form.username.trim(),
     password: duck ? null : form.password || null,
-    defaultDatabase: form.defaultDatabase.trim() || (duck ? 'main' : null),
+    defaultDatabase: form.defaultDatabase.trim() || (ENGINE_META[form.engine].defaultDatabase || null),
     useTls: duck ? false : form.useTls,
     readOnlyGuard: form.readOnlyGuard,
     ssh:

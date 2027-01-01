@@ -161,8 +161,8 @@ onBeforeUnmount(() => document.removeEventListener('keydown', handleKeydown));
               </span>
             </div>
 
-            <!-- ClickHouse Metrics -->
-            <div v-if="stats.engine === 'clickhouse'" class="grid grid-cols-2 gap-2.5">
+            <!-- Columnar Compression Metrics (e.g. ClickHouse) -->
+            <div v-if="stats.compressedBytes !== null || stats.activeParts !== null" class="grid grid-cols-2 gap-2.5">
               <div class="rounded-lg border p-3" style="background-color: var(--bg-elevated); border-color: var(--border-subtle);">
                 <div class="text-[10.5px] text-[var(--text-muted)]">精确行数 / 预估</div>
                 <div class="mt-0.5 text-[16px] font-mono-code font-semibold text-[var(--text-primary)]">

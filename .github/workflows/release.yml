@@ -38,6 +38,11 @@ jobs:
             rust_target: x86_64-unknown-linux-gnu
             bundles: deb,appimage
     runs-on: ${{ matrix.os }}
+    env:
+      RUSTC_WRAPPER: sccache
+      CARGO_INCREMENTAL: "0"
+      SCCACHE_DIR: ${{ runner.temp }}/sccache
+      SCCACHE_CACHE_SIZE: "4G"
     steps:
       - uses: actions/checkout@v4
 
@@ -69,10 +74,22 @@ jobs:
         with:
           targets: ${{ matrix.rust_target }}
 
+      - name: Setup sccache
+        uses: mozilla-actions/sccache-action@v0.0.9
+
+      - name: Cache sccache directory
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.SCCACHE_DIR }}
+          key: ${{ matrix.name }}-sccache-${{ hashFiles('src-tauri/Cargo.lock') }}
+          restore-keys: |
+            ${{ matrix.name }}-sccache-
+
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: "src-tauri -> target"
           key: ${{ matrix.name }}
+          cache-all-crates: "true"
 
       - name: Build Tauri bundles
         env:
@@ -81,6 +98,14 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: pnpm tauri build --target ${{ matrix.rust_target }} --bundles ${{ matrix.bundles }}
+
+      - name: Print sccache stats and stop server
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: |
+          sccache --show-stats || true
+          sccache --stop-server || true
 
       - name: Stage Windows artifacts
         if: matrix.os == 'windows-latest'

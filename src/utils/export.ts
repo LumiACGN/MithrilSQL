@@ -1,4 +1,5 @@
-import type { ColumnMeta, NullMode, QueryResult } from '@/types/ipc';
+import { ENGINE_META } from '@/types/connection';
+import type { ColumnMeta, EngineType, NullMode, QueryResult } from '@/types/ipc';
 
 const UTF8_BOM_CHAR = '\uFEFF';
 const JS_MAX_SAFE_INT = 9_007_199_254_740_991n;
@@ -23,6 +24,7 @@ export interface JsonFormatOptions {
 export interface SqlInsertFormatOptions {
   tableName?: string;
   batchSize?: number;
+  engine?: EngineType;
 }
 
 function csvEscape(value: string): string {
@@ -176,7 +178,11 @@ export function formatResultAsJson(
   return `[\n${rows.join(',\n')}\n]\n`;
 }
 
-function sqlLiteral(value: string | null, col: ColumnMeta): string {
+function sqlLiteral(
+  value: string | null,
+  col: ColumnMeta,
+  backslashEscapes: boolean,
+): string {
   if (value === null) return 'NULL';
   if (
     col.logicalType === 'integer' ||
@@ -193,6 +199,9 @@ function sqlLiteral(value: string | null, col: ColumnMeta): string {
     if (lower === 'true' || lower === '1') return 'TRUE';
     if (lower === 'false' || lower === '0') return 'FALSE';
   }
+  if (!backslashEscapes) {
+    return `'${value.replace(/'/g, "''")}'`;
+  }
   return `'${value
     .replace(/\\/g, '\\\\')
     .replace(/'/g, "''")
@@ -201,13 +210,20 @@ function sqlLiteral(value: string | null, col: ColumnMeta): string {
     .replace(/\n/g, '\\n')}'`;
 }
 
-function escapeTableIdent(tableName: string): string {
+function escapeIdent(ident: string, engine: EngineType): string {
+  if (ENGINE_META[engine].quoteStyle === 'doubleQuote') {
+    return `"${ident.replace(/"/g, '""')}"`;
+  }
+  return `\`${ident.replace(/`/g, '``')}\``;
+}
+
+function escapeTableIdent(tableName: string, engine: EngineType): string {
   const trimmed = tableName.trim() || 'target_table';
   return trimmed
     .split('.')
     .map((part) => part.trim())
     .filter(Boolean)
-    .map((part) => `\`${part.replace(/`/g, '``')}\``)
+    .map((part) => escapeIdent(part, engine))
     .join('.');
 }
 
@@ -218,9 +234,11 @@ export function formatResultAsInsertSql(
 ): string {
   const opts: SqlInsertFormatOptions =
     typeof tableNameOrOpts === 'string' ? { tableName: tableNameOrOpts } : tableNameOrOpts;
-  const safeTable = escapeTableIdent(opts.tableName ?? 'target_table');
+  const engine: EngineType = opts.engine ?? 'mysql';
+  const backslashEscapes = ENGINE_META[engine].backslashEscapesStrings;
+  const safeTable = escapeTableIdent(opts.tableName ?? 'target_table', engine);
   const batchSize = Math.max(1, Math.min(5000, opts.batchSize ?? 500));
-  const colNames = result.columns.map((c) => `\`${c.name.replace(/`/g, '``')}\``).join(', ');
+  const colNames = result.columns.map((c) => escapeIdent(c.name, engine)).join(', ');
 
   const statements: string[] = [];
   let batch: string[] = [];
@@ -234,7 +252,9 @@ export function formatResultAsInsertSql(
   for (const idx of rowIndices) {
     const row = result.rows[idx];
     if (!row) continue;
-    const values = result.columns.map((col, cIdx) => sqlLiteral(row[cIdx] ?? null, col)).join(', ');
+    const values = result.columns
+      .map((col, cIdx) => sqlLiteral(row[cIdx] ?? null, col, backslashEscapes))
+      .join(', ');
     batch.push(`(${values})`);
     if (batch.length >= batchSize) {
       flushBatch();
