@@ -263,3 +263,60 @@ export interface QueryHistoryEntry {
   readonly errorMessage: string | null;
   readonly executedAt: number;
 }
+
+export type ExportFormat = 'csv' | 'tsv' | 'jsonl' | 'json' | 'sqlInsert';
+export type NullMode = 'empty' | 'literalNull';
+
+export type ExportSource =
+  | {
+      readonly kind: 'sql';
+      readonly database: string | null;
+      readonly sql: string;
+    }
+  | {
+      readonly kind: 'tableBrowse';
+      readonly database: string;
+      readonly table: string;
+      readonly sortColumn: string | null;
+      readonly sortDir: SortDirection | null;
+    };
+
+export interface ExportOptions {
+  readonly format: ExportFormat;
+  readonly includeBom: boolean;
+  readonly includeHeader: boolean;
+  readonly nullMode: NullMode;
+  readonly jsonPreserveBigNumbers: boolean;
+  readonly sqlTableName: string | null;
+  readonly sqlBatchSize: number;
+}
+
+export interface ExportQueryRequest {
+  readonly exportId: string;
+  readonly connectionId: string;
+  readonly source: ExportSource;
+  readonly outputPath: string;
+  readonly options: ExportOptions;
+}
+
+export interface WriteTextExportRequest {
+  readonly outputPath: string;
+  readonly content: string;
+  readonly includeBom: boolean;
+}
+
+export interface ExportProgressEvent {
+  readonly exportId: string;
+  readonly rowsWritten: number;
+  readonly bytesWritten: number;
+  readonly elapsedMs: number;
+  readonly status: 'running' | 'done' | 'cancelled' | 'error';
+}
+
+export interface ExportSummary {
+  readonly exportId: string;
+  readonly rowsWritten: number;
+  readonly bytesWritten: number;
+  readonly elapsedMs: number;
+  readonly outputPath: string;
+}

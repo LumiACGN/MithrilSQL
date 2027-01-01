@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -13,11 +14,12 @@ use tokio_util::sync::CancellationToken;
 use crate::engines::limit::resolve_limit_policy;
 use crate::engines::DatabaseEngine;
 use crate::error::{AppError, AppResult, ErrorCode};
+use crate::export::ExportSink;
 use crate::models::{
     BrowseTableRequest, CachedColumnSnapshot, CachedDatabaseSnapshot, CachedTableSnapshot,
     ColumnMeta, ColumnSchema, ConnectionConfig, ConnectionTestResult, DatabaseInfo,
-    EstimateTableRowsRequest, ExecuteQueryRequest, IndexSchema, LogicalType, QueryResult,
-    QueryResultKind, QueryStats, SchemaCacheSnapshot, TableBrowseResult, TableInfo,
+    EstimateTableRowsRequest, ExecuteQueryRequest, ExportSource, IndexSchema, LogicalType,
+    QueryResult, QueryResultKind, QueryStats, SchemaCacheSnapshot, TableBrowseResult, TableInfo,
     TableRowCountResult, TableSchema,
 };
 
@@ -985,6 +987,167 @@ impl DatabaseEngine for ClickHouseEngine {
             exact: true,
             elapsed_ms: started.elapsed().as_millis() as u64,
         })
+    }
+
+    async fn export_stream(
+        &self,
+        export_id: &str,
+        source: &ExportSource,
+        sink: Arc<Mutex<ExportSink>>,
+        cancel_token: CancellationToken,
+    ) -> AppResult<()> {
+        let (target_db, sql) = match source {
+            ExportSource::Sql { database, sql } => (
+                database
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .map(ToOwned::to_owned),
+                sql.clone(),
+            ),
+            ExportSource::TableBrowse {
+                database,
+                table,
+                sort_column,
+                sort_dir,
+            } => {
+                let order_clause = if let Some(col) = sort_column
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    let db_esc = escape_ch_str(database);
+                    let tb_esc = escape_ch_str(table);
+                    let col_esc = escape_ch_str(col);
+                    let check_sql = format!(
+                        "SELECT 1 FROM system.columns WHERE database = '{db_esc}' AND table = '{tb_esc}' AND name = '{col_esc}' LIMIT 1"
+                    );
+                    let (_, check_rows) = self.query_compact_all(&check_sql, None).await?;
+                    if check_rows.is_empty() {
+                        return Err(AppError::new(
+                            ErrorCode::SqlError,
+                            format!("Column '{col}' does not exist in table '{database}'.'{table}'"),
+                        ));
+                    }
+                    let dir = sort_dir.map(|d| d.as_sql()).unwrap_or("ASC");
+                    format!(" ORDER BY {} {dir}", escape_ident(col))
+                } else {
+                    String::new()
+                };
+                (
+                    Some(database.clone()),
+                    format!(
+                        "SELECT * FROM {}.{}{order_clause}",
+                        escape_ident(database),
+                        escape_ident(table),
+                    ),
+                )
+            }
+        };
+
+        let resp = tokio::select! {
+            r = self.send_post(&sql, target_db.as_deref(), Some(export_id), None, None) => r?,
+            _ = cancel_token.cancelled() => {
+                return Err(AppError::new(ErrorCode::Cancelled, "Export cancelled"));
+            }
+        };
+
+        let mut byte_stream = resp.bytes_stream();
+        let mut line_buf: Vec<u8> = Vec::with_capacity(8192);
+        let mut names: Option<Vec<String>> = None;
+        let mut header_done = false;
+        let mut out_row: Vec<Option<String>> = Vec::new();
+
+        let mut process_line = |line: &[u8]| -> AppResult<()> {
+            let trimmed = std::str::from_utf8(line)
+                .map_err(|e| AppError::internal(format!("Invalid UTF-8 in ClickHouse export row: {e}")))?
+                .trim();
+            if trimmed.is_empty() {
+                return Ok(());
+            }
+            if names.is_none() {
+                let parsed: Vec<String> = serde_json::from_str(trimmed)
+                    .map_err(|e| AppError::internal(format!("ClickHouse header parse error: {e}")))?;
+                names = Some(parsed);
+                return Ok(());
+            }
+            if !header_done {
+                let raw_types: Vec<String> = serde_json::from_str(trimmed)
+                    .map_err(|e| AppError::internal(format!("ClickHouse types parse error: {e}")))?;
+                let col_names = names.take().unwrap_or_default();
+                let columns: Vec<ColumnMeta> = col_names
+                    .into_iter()
+                    .zip(raw_types.into_iter())
+                    .map(|(name, raw_type)| {
+                        let (logical_type, nullable) = classify_clickhouse_type(&raw_type);
+                        ColumnMeta {
+                            name,
+                            raw_type,
+                            logical_type,
+                            nullable,
+                        }
+                    })
+                    .collect();
+                names = Some(Vec::new());
+                header_done = true;
+                let mut guard = sink
+                    .lock()
+                    .map_err(|_| AppError::internal("Export sink mutex poisoned"))?;
+                guard.on_columns(&columns)?;
+                return Ok(());
+            }
+            let raw_cells: Vec<&RawValue> = serde_json::from_str(trimmed)
+                .map_err(|e| AppError::internal(format!("ClickHouse row parse error: {e}")))?;
+            out_row.clear();
+            out_row.extend(raw_cells.into_iter().map(raw_value_to_option_string));
+            let mut guard = sink
+                .lock()
+                .map_err(|_| AppError::internal("Export sink mutex poisoned"))?;
+            guard.on_row(&out_row)?;
+            Ok(())
+        };
+
+        loop {
+            let chunk_opt = tokio::select! {
+                c = byte_stream.next() => c,
+                _ = cancel_token.cancelled() => {
+                    drop(byte_stream);
+                    let _ = self.cancel_query(export_id).await;
+                    return Err(AppError::new(ErrorCode::Cancelled, "Export cancelled"));
+                }
+            };
+            let Some(chunk_res) = chunk_opt else {
+                break;
+            };
+            let chunk = chunk_res.map_err(|e| {
+                AppError::new(ErrorCode::Internal, format!("ClickHouse stream error: {e}"))
+            })?;
+            if line_buf.len().saturating_add(chunk.len()) > MAX_LINE_BYTES {
+                drop(byte_stream);
+                let _ = self.cancel_query(export_id).await;
+                return Err(AppError::new(
+                    ErrorCode::Internal,
+                    format!(
+                        "ClickHouse export row exceeded safety limit ({} MiB)",
+                        MAX_LINE_BYTES / (1024 * 1024)
+                    ),
+                ));
+            }
+            line_buf.extend_from_slice(&chunk);
+
+            while let Some(pos) = line_buf.iter().position(|&b| b == b'\n') {
+                let line: Vec<u8> = line_buf.drain(..=pos).collect();
+                if let Err(err) = process_line(&line[..line.len() - 1]) {
+                    drop(byte_stream);
+                    let _ = self.cancel_query(export_id).await;
+                    return Err(err);
+                }
+            }
+        }
+
+        if !line_buf.is_empty() {
+            process_line(&line_buf)?;
+        }
+        Ok(())
     }
 
     async fn cancel_query(&self, query_id: &str) -> AppResult<()> {

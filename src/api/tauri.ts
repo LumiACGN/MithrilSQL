@@ -7,6 +7,8 @@ import type {
   DatabaseInfo,
   EstimateTableRowsRequest,
   ExecuteQueryRequest,
+  ExportQueryRequest,
+  ExportSummary,
   QueryHistoryEntry,
   QueryResult,
   SaveConnectionRequest,
@@ -18,6 +20,7 @@ import type {
   TableInfo,
   TableRowCountResult,
   TableSchema,
+  WriteTextExportRequest,
 } from '@/types/ipc';
 import { READ_ONLY_BLOCKED_MSG, checkReadOnlySql } from '@/utils/sqlSafety';
 import {
@@ -486,4 +489,25 @@ export async function apiClearQueryHistory(connectionId?: string): Promise<void>
 
 export async function apiGetProcessMemoryMb(): Promise<number> {
   return callLive('get_process_memory_mb', undefined, () => 62.4);
+}
+
+// ---------------------------------------------------------------------------
+// Streaming Large-Table Export
+// ---------------------------------------------------------------------------
+
+export async function apiExportQueryToFile(req: ExportQueryRequest): Promise<ExportSummary> {
+  return callLive('export_query_to_file', { req }, async () => {
+    await new Promise((r) => setTimeout(r, 120));
+    return {
+      exportId: req.exportId,
+      rowsWritten: 0,
+      bytesWritten: 0,
+      elapsedMs: 120,
+      outputPath: req.outputPath,
+    };
+  });
+}
+
+export async function apiWriteTextExportFile(req: WriteTextExportRequest): Promise<number> {
+  return callLive('write_text_export_file', { req }, () => req.content.length);
 }

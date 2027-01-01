@@ -14,11 +14,12 @@ use tokio_util::sync::CancellationToken;
 use crate::engines::limit::resolve_limit_policy;
 use crate::engines::DatabaseEngine;
 use crate::error::{AppError, AppResult, ErrorCode};
+use crate::export::ExportSink;
 use crate::models::{
     BrowseTableRequest, CachedColumnSnapshot, CachedDatabaseSnapshot, CachedTableSnapshot,
     ColumnMeta, ColumnSchema, ConnectionConfig, ConnectionTestResult, DatabaseInfo,
-    EstimateTableRowsRequest, ExecuteQueryRequest, IndexSchema, LogicalType, QueryResult,
-    QueryResultKind, QueryStats, SchemaCacheSnapshot, TableBrowseResult, TableInfo,
+    EstimateTableRowsRequest, ExecuteQueryRequest, ExportSource, IndexSchema, LogicalType,
+    QueryResult, QueryResultKind, QueryStats, SchemaCacheSnapshot, TableBrowseResult, TableInfo,
     TableRowCountResult, TableSchema,
 };
 
@@ -886,6 +887,168 @@ impl DatabaseEngine for MysqlEngine {
             exact: true,
             elapsed_ms: started.elapsed().as_millis() as u64,
         })
+    }
+
+    async fn export_stream(
+        &self,
+        export_id: &str,
+        source: &ExportSource,
+        sink: Arc<std::sync::Mutex<ExportSink>>,
+        cancel_token: CancellationToken,
+    ) -> AppResult<()> {
+        let (target_db, sql) = match source {
+            ExportSource::Sql { database, sql } => (
+                database
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .map(ToOwned::to_owned)
+                    .or_else(|| self.default_database.clone()),
+                sql.clone(),
+            ),
+            ExportSource::TableBrowse {
+                database,
+                table,
+                sort_column,
+                sort_dir,
+            } => {
+                let order_clause = if let Some(col) = sort_column
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    let mut meta_conn = self.get_conn().await?;
+                    let exists: Option<i64> = meta_conn
+                        .exec_first(
+                            "SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND COLUMN_NAME = ? LIMIT 1",
+                            (database, table, col),
+                        )
+                        .await
+                        .map_err(map_mysql_err)?;
+                    if exists.is_none() {
+                        return Err(AppError::new(
+                            ErrorCode::SqlError,
+                            format!("Column '{col}' does not exist in table '{database}'.'{table}'"),
+                        ));
+                    }
+                    let dir = sort_dir.map(|d| d.as_sql()).unwrap_or("ASC");
+                    format!(" ORDER BY {} {dir}", escape_ident(col))
+                } else {
+                    String::new()
+                };
+                (
+                    Some(database.clone()),
+                    format!(
+                        "SELECT * FROM {}.{}{order_clause}",
+                        escape_ident(database),
+                        escape_ident(table),
+                    ),
+                )
+            }
+        };
+
+        let mut conn = self.get_conn().await?;
+        let thread_id = conn.id();
+        if let Some(ref db) = target_db {
+            conn.query_drop(format!("USE {}", escape_ident(db)))
+                .await
+                .map_err(map_mysql_err)?;
+        }
+
+        {
+            let mut map = self.active_threads.write().await;
+            map.insert(export_id.to_string(), thread_id);
+        }
+        let mut thread_guard = ActiveThreadGuard {
+            map: Arc::clone(&self.active_threads),
+            query_id: Some(export_id.to_string()),
+        };
+
+        let outcome: AppResult<()> = async {
+            let mut result = tokio::select! {
+                res = conn.query_iter(&sql) => res.map_err(map_mysql_err)?,
+                _ = cancel_token.cancelled() => {
+                    return Err(AppError::new(ErrorCode::Cancelled, "Export cancelled"));
+                }
+            };
+
+            let raw_cols: Vec<(ColumnMeta, ColumnType)> = result
+                .columns_ref()
+                .iter()
+                .map(|c| {
+                    let (raw_type, logical_type) = classify_mysql_column(c);
+                    let nullable = !c.flags().contains(ColumnFlags::NOT_NULL_FLAG);
+                    (
+                        ColumnMeta {
+                            name: c.name_str().into_owned(),
+                            raw_type,
+                            logical_type,
+                            nullable,
+                        },
+                        c.column_type(),
+                    )
+                })
+                .collect();
+
+            if raw_cols.is_empty() {
+                let _ = result.drop_result().await;
+                return Err(AppError::new(
+                    ErrorCode::SqlError,
+                    "Export query returned no result columns",
+                ));
+            }
+
+            let columns: Vec<ColumnMeta> = raw_cols.iter().map(|(m, _)| m.clone()).collect();
+            let col_types: Vec<ColumnType> = raw_cols.iter().map(|(_, t)| *t).collect();
+            {
+                let mut guard = sink
+                    .lock()
+                    .map_err(|_| AppError::internal("Export sink mutex poisoned"))?;
+                guard.on_columns(&columns)?;
+            }
+
+            let mut stream = result
+                .stream::<Row>()
+                .await
+                .map_err(map_mysql_err)?
+                .ok_or_else(|| AppError::internal("Failed to open MySQL export row stream"))?;
+
+            let mut out_row: Vec<Option<String>> = Vec::with_capacity(columns.len());
+            loop {
+                let next_item = tokio::select! {
+                    item = stream.next() => item,
+                    _ = cancel_token.cancelled() => {
+                        return Err(AppError::new(ErrorCode::Cancelled, "Export cancelled"));
+                    }
+                };
+                let Some(row_res) = next_item else {
+                    break;
+                };
+                let row = row_res.map_err(map_mysql_err)?;
+                out_row.clear();
+                for (i, col_meta) in columns.iter().enumerate() {
+                    let val = row.get::<Value, _>(i).unwrap_or(Value::NULL);
+                    out_row.push(value_to_option_string(val, col_meta, col_types[i]));
+                }
+                let mut guard = sink
+                    .lock()
+                    .map_err(|_| AppError::internal("Export sink mutex poisoned"))?;
+                guard.on_row(&out_row)?;
+            }
+            Ok(())
+        }
+        .await;
+
+        {
+            let mut map = self.active_threads.write().await;
+            map.remove(export_id);
+        }
+        thread_guard.disarm();
+
+        if outcome.is_err() {
+            self.kill_thread(thread_id).await;
+            let _ = conn.disconnect().await;
+        }
+        outcome
     }
 
     async fn cancel_query(&self, query_id: &str) -> AppResult<()> {

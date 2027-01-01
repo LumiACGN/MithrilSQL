@@ -14,11 +14,12 @@ use tokio_util::sync::CancellationToken;
 use crate::engines::limit::resolve_limit_policy;
 use crate::engines::DatabaseEngine;
 use crate::error::{AppError, AppResult, ErrorCode};
+use crate::export::ExportSink;
 use crate::models::{
     BrowseTableRequest, CachedColumnSnapshot, CachedDatabaseSnapshot, CachedTableSnapshot,
     ColumnMeta, ColumnSchema, ConnectionConfig, ConnectionTestResult, DatabaseInfo,
-    EstimateTableRowsRequest, ExecuteQueryRequest, IndexSchema, LogicalType, QueryResult,
-    QueryResultKind, QueryStats, SchemaCacheSnapshot, TableBrowseResult, TableInfo,
+    EstimateTableRowsRequest, ExecuteQueryRequest, ExportSource, IndexSchema, LogicalType,
+    QueryResult, QueryResultKind, QueryStats, SchemaCacheSnapshot, TableBrowseResult, TableInfo,
     TableRowCountResult, TableSchema,
 };
 use crate::tunnel::ssh::expand_tilde;
@@ -1248,6 +1249,184 @@ impl DatabaseEngine for DuckDbEngine {
         .map_err(|e| AppError::internal(format!("DuckDB task join error: {e}")))?
     }
 
+    async fn export_stream(
+        &self,
+        export_id: &str,
+        source: &ExportSource,
+        sink: Arc<Mutex<ExportSink>>,
+        cancel_token: CancellationToken,
+    ) -> AppResult<()> {
+        let cfg = self.config.clone();
+        let conn_arc = Arc::clone(&self.conn);
+        let interrupts_arc = Arc::clone(&self.interrupts);
+        let export_id = export_id.to_string();
+        let source = source.clone();
+
+        tokio::task::spawn_blocking(move || {
+            let mut guard = conn_arc
+                .lock()
+                .map_err(|_| AppError::internal("DuckDB connection mutex poisoned"))?;
+            let conn = ensure_conn(&mut guard, &cfg)?;
+
+            if cancel_token.is_cancelled() {
+                return Err(AppError::new(ErrorCode::Cancelled, "Export cancelled"));
+            }
+
+            let (schema_opt, exec_sql) = match &source {
+                ExportSource::Sql { database, sql } => (
+                    database
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(ToOwned::to_owned),
+                    sql.clone(),
+                ),
+                ExportSource::TableBrowse {
+                    database,
+                    table,
+                    sort_column,
+                    sort_dir,
+                } => {
+                    let schema = if database.trim().is_empty() {
+                        "main".to_string()
+                    } else {
+                        database.trim().to_string()
+                    };
+                    let table = table.trim();
+                    let order_clause = if let Some(col) = sort_column
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        let exists: Option<i64> = conn
+                            .query_row(
+                                "SELECT 1 FROM duckdb_columns() \
+                                 WHERE database_name = current_catalog() AND schema_name = ?1 AND table_name = ?2 AND column_name = ?3 \
+                                 LIMIT 1",
+                                [&schema, table, col],
+                                |r| r.get(0),
+                            )
+                            .ok();
+                        if exists.is_none() {
+                            return Err(AppError::new(
+                                ErrorCode::SqlError,
+                                format!("Column '{col}' does not exist in table '{schema}'.'{table}'"),
+                            ));
+                        }
+                        let dir = sort_dir.map(|d| d.as_sql()).unwrap_or("ASC");
+                        format!(" ORDER BY {} {dir}", quote_ident(col))
+                    } else {
+                        String::new()
+                    };
+                    let sql = format!(
+                        "SELECT * FROM {}.{}{order_clause}",
+                        quote_ident(&schema),
+                        quote_ident(table),
+                    );
+                    (Some(schema), sql)
+                }
+            };
+
+            let ih = conn.interrupt_handle();
+            if let Ok(mut map) = interrupts_arc.lock() {
+                map.insert(export_id.clone(), Arc::clone(&ih));
+            }
+            let _interrupt_guard = InterruptGuard {
+                map: Arc::clone(&interrupts_arc),
+                query_id: export_id.clone(),
+            };
+
+            let watcher_token = cancel_token.clone();
+            let watcher_ih = Arc::clone(&ih);
+            let done_token = CancellationToken::new();
+            let done_clone = done_token.clone();
+            let watcher = tokio::runtime::Handle::try_current().ok().map(|rt| {
+                rt.spawn(async move {
+                    tokio::select! {
+                        _ = watcher_token.cancelled() => {
+                            watcher_ih.interrupt();
+                        }
+                        _ = done_clone.cancelled() => {}
+                    }
+                })
+            });
+
+            let outcome = (|| -> AppResult<()> {
+                if let Some(ref db) = schema_opt {
+                    let _ = conn.execute_batch(&format!("SET schema = {};", quote_literal(db)));
+                }
+                let mut stmt = conn
+                    .prepare(&exec_sql)
+                    .map_err(|e| map_duck_err(e, cancel_token.is_cancelled()))?;
+                let mut rows_cursor = stmt
+                    .query([])
+                    .map_err(|e| map_duck_err(e, cancel_token.is_cancelled()))?;
+                let col_count = rows_cursor.as_ref().map(|s| s.column_count()).unwrap_or(0);
+                if col_count == 0 {
+                    return Err(AppError::new(
+                        ErrorCode::SqlError,
+                        "Export query returned no result columns",
+                    ));
+                }
+                let columns: Vec<ColumnMeta> = {
+                    let stmt_ref = rows_cursor.as_ref().unwrap();
+                    (0..col_count)
+                        .map(|i| {
+                            let name = stmt_ref
+                                .column_name(i)
+                                .map(|s| s.to_owned())
+                                .unwrap_or_else(|_| format!("col_{i}"));
+                            let dt = stmt_ref.column_type(i);
+                            ColumnMeta {
+                                name,
+                                raw_type: arrow_type_to_display(&dt),
+                                logical_type: classify_arrow_type(&dt),
+                                nullable: true,
+                            }
+                        })
+                        .collect()
+                };
+                {
+                    let mut sink_guard = sink
+                        .lock()
+                        .map_err(|_| AppError::internal("Export sink mutex poisoned"))?;
+                    sink_guard.on_columns(&columns)?;
+                }
+
+                let mut out_row: Vec<Option<String>> = Vec::with_capacity(col_count);
+                while let Some(row) = rows_cursor
+                    .next()
+                    .map_err(|e| map_duck_err(e, cancel_token.is_cancelled()))?
+                {
+                    if cancel_token.is_cancelled() {
+                        return Err(AppError::new(ErrorCode::Cancelled, "Export cancelled"));
+                    }
+                    out_row.clear();
+                    for i in 0..col_count {
+                        let cell = match row.get_ref(i) {
+                            Ok(val_ref) => format_value_ref(val_ref),
+                            Err(e) => return Err(map_duck_err(e, cancel_token.is_cancelled())),
+                        };
+                        out_row.push(cell);
+                    }
+                    let mut sink_guard = sink
+                        .lock()
+                        .map_err(|_| AppError::internal("Export sink mutex poisoned"))?;
+                    sink_guard.on_row(&out_row)?;
+                }
+                Ok(())
+            })();
+
+            done_token.cancel();
+            if let Some(jh) = watcher {
+                jh.abort();
+            }
+            outcome
+        })
+        .await
+        .map_err(|e| AppError::internal(format!("DuckDB export task join error: {e}")))?
+    }
+
     async fn cancel_query(&self, query_id: &str) -> AppResult<()> {
         let ih = self
             .interrupts
@@ -1582,5 +1761,118 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(err.code, ErrorCode::Cancelled);
+    }
+
+    #[tokio::test]
+    async fn export_stream_writes_csv_and_reports_progress() {
+        use crate::models::{ExportFormat, ExportOptions, NullMode, SortDirection};
+        use std::fs::File;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let engine = DuckDbEngine::new(make_cfg(":memory:", false)).unwrap();
+        engine
+            .execute_query(
+                &exec_req(
+                    "CREATE TABLE big_t AS SELECT range AS id, 'row_' || range AS label FROM range(2500)",
+                    None,
+                ),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+
+        let path = std::env::temp_dir().join(format!(
+            "mithrilsql_duck_export_{}.csv",
+            uuid::Uuid::new_v4()
+        ));
+        let file = File::create(&path).unwrap();
+        let progress_calls = Arc::new(AtomicUsize::new(0));
+        let progress_ref = Arc::clone(&progress_calls);
+        let sink = Arc::new(Mutex::new(ExportSink::new(
+            file,
+            ExportOptions {
+                format: ExportFormat::Csv,
+                include_bom: true,
+                include_header: true,
+                null_mode: NullMode::Empty,
+                json_preserve_big_numbers: true,
+                sql_table_name: None,
+                sql_batch_size: 500,
+            },
+            move |_, _, _| {
+                progress_ref.fetch_add(1, Ordering::Relaxed);
+            },
+        )));
+
+        engine
+            .export_stream(
+                "exp-1",
+                &ExportSource::TableBrowse {
+                    database: "main".to_string(),
+                    table: "big_t".to_string(),
+                    sort_column: Some("id".to_string()),
+                    sort_dir: Some(SortDirection::Asc),
+                },
+                Arc::clone(&sink),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+
+        let (rows, bytes) = sink.lock().unwrap().finish().unwrap();
+        assert_eq!(rows, 2500);
+        assert!(bytes > 20_000);
+        assert!(progress_calls.load(Ordering::Relaxed) >= 2);
+
+        let content = std::fs::read(&path).unwrap();
+        assert!(content.starts_with(&[0xEF, 0xBB, 0xBF]));
+        let text = std::str::from_utf8(&content[3..]).unwrap();
+        assert_eq!(text.lines().count(), 2501);
+        assert!(text.starts_with("id,label\r\n0,row_0\r\n"));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn export_stream_cancelled_returns_cancelled() {
+        use crate::models::{ExportFormat, ExportOptions, NullMode};
+        use std::fs::File;
+
+        let engine = DuckDbEngine::new(make_cfg(":memory:", false)).unwrap();
+        let path = std::env::temp_dir().join(format!(
+            "mithrilsql_duck_export_cancel_{}.csv",
+            uuid::Uuid::new_v4()
+        ));
+        let file = File::create(&path).unwrap();
+        let sink = Arc::new(Mutex::new(ExportSink::new(
+            file,
+            ExportOptions {
+                format: ExportFormat::Csv,
+                include_bom: true,
+                include_header: true,
+                null_mode: NullMode::Empty,
+                json_preserve_big_numbers: true,
+                sql_table_name: None,
+                sql_batch_size: 500,
+            },
+            |_, _, _| {},
+        )));
+        let token = CancellationToken::new();
+        token.cancel();
+        let err = engine
+            .export_stream(
+                "exp-cancel",
+                &ExportSource::Sql {
+                    database: None,
+                    sql: "SELECT 1".to_string(),
+                },
+                Arc::clone(&sink),
+                token,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::Cancelled);
+        sink.lock().unwrap().abort_and_close();
+        drop(sink);
+        let _ = std::fs::remove_file(&path);
     }
 }

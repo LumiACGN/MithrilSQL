@@ -2,6 +2,7 @@ pub mod codecs;
 pub mod commands;
 pub mod engines;
 pub mod error;
+pub mod export;
 pub mod fs_scripts;
 pub mod models;
 pub mod state;
@@ -98,6 +99,9 @@ pub fn run() {
             commands::system::get_process_memory_mb,
             // Mithril Transmuter Codec Engine
             commands::codec::codec_transform,
+            // Streaming Export
+            commands::export::export_query_to_file,
+            commands::export::write_text_export_file,
         ])
         .build(tauri::generate_context!())
         .expect("error while building MithrilSQL");

@@ -1,35 +1,179 @@
-import type { ColumnMeta, QueryResult } from '@/types/ipc';
+import type { ColumnMeta, NullMode, QueryResult } from '@/types/ipc';
 
-function csvEscape(value: string | null): string {
-  if (value === null) return '';
+const UTF8_BOM_CHAR = '\uFEFF';
+const JS_MAX_SAFE_INT = 9_007_199_254_740_991n;
+const PLAIN_NUMBER_RE = /^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
+const JSON_NUMBER_RE = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
+
+export interface CsvFormatOptions {
+  includeBom?: boolean;
+  includeHeader?: boolean;
+  nullMode?: NullMode;
+}
+
+export interface TsvFormatOptions {
+  includeHeader?: boolean;
+  nullMode?: NullMode;
+}
+
+export interface JsonFormatOptions {
+  preserveBigNumbers?: boolean;
+}
+
+export interface SqlInsertFormatOptions {
+  tableName?: string;
+  batchSize?: number;
+}
+
+function csvEscape(value: string): string {
   if (/[",\r\n]/.test(value)) {
     return `"${value.replace(/"/g, '""')}"`;
   }
   return value;
 }
 
-export function formatResultAsCsv(result: QueryResult, rowIndices: readonly number[]): string {
-  const header = result.columns.map((c) => csvEscape(c.name)).join(',');
-  const lines = rowIndices.map((idx) => {
-    const row = result.rows[idx];
-    if (!row) return '';
-    return result.columns.map((_, cIdx) => csvEscape(row[cIdx] ?? null)).join(',');
-  });
-  return [header, ...lines].join('\n');
+function tsvEscape(value: string): string {
+  return value
+    .replace(/\t/g, '\\t')
+    .replace(/\r/g, '\\r')
+    .replace(/\n/g, '\\n');
 }
 
-export function formatResultAsJson(result: QueryResult, rowIndices: readonly number[]): string {
-  const out = rowIndices.map((idx) => {
+function resolveNull(value: string | null, nullMode: NullMode): string {
+  if (value === null) return nullMode === 'literalNull' ? 'NULL' : '';
+  return value;
+}
+
+export function formatResultAsCsv(
+  result: QueryResult,
+  rowIndices: readonly number[],
+  opts?: CsvFormatOptions,
+): string {
+  const includeBom = opts?.includeBom ?? true;
+  const includeHeader = opts?.includeHeader ?? true;
+  const nullMode = opts?.nullMode ?? 'empty';
+  const lines: string[] = [];
+  if (includeHeader) {
+    lines.push(result.columns.map((c) => csvEscape(c.name)).join(','));
+  }
+  for (const idx of rowIndices) {
     const row = result.rows[idx];
-    const obj: Record<string, string | null> = {};
-    if (row) {
-      result.columns.forEach((col, cIdx) => {
-        obj[col.name] = row[cIdx] ?? null;
-      });
+    if (!row) continue;
+    lines.push(
+      result.columns.map((_, cIdx) => csvEscape(resolveNull(row[cIdx] ?? null, nullMode))).join(','),
+    );
+  }
+  const body = lines.length > 0 ? `${lines.join('\r\n')}\r\n` : '';
+  return includeBom ? `${UTF8_BOM_CHAR}${body}` : body;
+}
+
+export function formatResultAsTsv(
+  result: QueryResult,
+  rowIndices: readonly number[],
+  opts?: TsvFormatOptions,
+): string {
+  const includeHeader = opts?.includeHeader ?? true;
+  const nullMode = opts?.nullMode ?? 'empty';
+  const lines: string[] = [];
+  if (includeHeader) {
+    lines.push(result.columns.map((c) => tsvEscape(c.name)).join('\t'));
+  }
+  for (const idx of rowIndices) {
+    const row = result.rows[idx];
+    if (!row) continue;
+    lines.push(
+      result.columns.map((_, cIdx) => tsvEscape(resolveNull(row[cIdx] ?? null, nullMode))).join('\t'),
+    );
+  }
+  return lines.length > 0 ? `${lines.join('\n')}\n` : '';
+}
+
+function jsonEncodeCell(
+  value: string | null,
+  col: ColumnMeta,
+  preserveBigNumbers: boolean,
+): string {
+  if (value === null) return 'null';
+  if (col.logicalType === 'boolean') {
+    const lower = value.toLowerCase();
+    if (lower === 'true' || lower === '1') return 'true';
+    if (lower === 'false' || lower === '0') return 'false';
+    return JSON.stringify(value);
+  }
+  if (col.logicalType === 'float') {
+    if (JSON_NUMBER_RE.test(value) && Number.isFinite(Number(value))) {
+      return value;
     }
-    return obj;
-  });
-  return JSON.stringify(out, null, 2);
+    return JSON.stringify(value);
+  }
+  if (col.logicalType === 'decimal') {
+    if (!preserveBigNumbers && JSON_NUMBER_RE.test(value)) {
+      return value;
+    }
+    return JSON.stringify(value);
+  }
+  if (col.logicalType === 'integer' || col.logicalType === 'unsigned') {
+    if (preserveBigNumbers) {
+      if (JSON_NUMBER_RE.test(value) && /^-?\d+$/.test(value)) {
+        try {
+          const n = BigInt(value);
+          if (n >= -JS_MAX_SAFE_INT && n <= JS_MAX_SAFE_INT) {
+            return value;
+          }
+        } catch {
+          return JSON.stringify(value);
+        }
+      }
+      return JSON.stringify(value);
+    }
+    if (JSON_NUMBER_RE.test(value)) {
+      return value;
+    }
+    return JSON.stringify(value);
+  }
+  return JSON.stringify(value);
+}
+
+function formatJsonRow(
+  result: QueryResult,
+  row: readonly (string | null)[],
+  preserveBigNumbers: boolean,
+): string {
+  const pairs = result.columns.map(
+    (col, cIdx) => `${JSON.stringify(col.name)}:${jsonEncodeCell(row[cIdx] ?? null, col, preserveBigNumbers)}`,
+  );
+  return `{${pairs.join(',')}}`;
+}
+
+export function formatResultAsJsonl(
+  result: QueryResult,
+  rowIndices: readonly number[],
+  opts?: JsonFormatOptions,
+): string {
+  const preserveBigNumbers = opts?.preserveBigNumbers ?? true;
+  const lines: string[] = [];
+  for (const idx of rowIndices) {
+    const row = result.rows[idx];
+    if (!row) continue;
+    lines.push(formatJsonRow(result, row, preserveBigNumbers));
+  }
+  return lines.length > 0 ? `${lines.join('\n')}\n` : '';
+}
+
+export function formatResultAsJson(
+  result: QueryResult,
+  rowIndices: readonly number[],
+  opts?: JsonFormatOptions,
+): string {
+  const preserveBigNumbers = opts?.preserveBigNumbers ?? true;
+  const rows: string[] = [];
+  for (const idx of rowIndices) {
+    const row = result.rows[idx];
+    if (!row) continue;
+    rows.push(`  ${formatJsonRow(result, row, preserveBigNumbers)}`);
+  }
+  if (rows.length === 0) return '[]\n';
+  return `[\n${rows.join(',\n')}\n]\n`;
 }
 
 function sqlLiteral(value: string | null, col: ColumnMeta): string {
@@ -40,30 +184,73 @@ function sqlLiteral(value: string | null, col: ColumnMeta): string {
     col.logicalType === 'decimal' ||
     col.logicalType === 'float'
   ) {
-    return value;
+    if (PLAIN_NUMBER_RE.test(value)) {
+      return value;
+    }
   }
-  return `'${value.replace(/\\/g, '\\\\').replace(/'/g, "''")}'`;
+  if (col.logicalType === 'boolean') {
+    const lower = value.toLowerCase();
+    if (lower === 'true' || lower === '1') return 'TRUE';
+    if (lower === 'false' || lower === '0') return 'FALSE';
+  }
+  return `'${value
+    .replace(/\\/g, '\\\\')
+    .replace(/'/g, "''")
+    .replace(/\0/g, '\\0')
+    .replace(/\r/g, '\\r')
+    .replace(/\n/g, '\\n')}'`;
+}
+
+function escapeTableIdent(tableName: string): string {
+  const trimmed = tableName.trim() || 'target_table';
+  return trimmed
+    .split('.')
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .map((part) => `\`${part.replace(/`/g, '``')}\``)
+    .join('.');
 }
 
 export function formatResultAsInsertSql(
   result: QueryResult,
   rowIndices: readonly number[],
-  tableName = 'target_table',
+  tableNameOrOpts: string | SqlInsertFormatOptions = 'target_table',
 ): string {
-  const safeTable = tableName
-    .split('.')
-    .map((part) => `\`${part.replace(/`/g, '``')}\``)
-    .join('.');
+  const opts: SqlInsertFormatOptions =
+    typeof tableNameOrOpts === 'string' ? { tableName: tableNameOrOpts } : tableNameOrOpts;
+  const safeTable = escapeTableIdent(opts.tableName ?? 'target_table');
+  const batchSize = Math.max(1, Math.min(5000, opts.batchSize ?? 500));
   const colNames = result.columns.map((c) => `\`${c.name.replace(/`/g, '``')}\``).join(', ');
-  return rowIndices
-    .map((idx) => {
-      const row = result.rows[idx];
-      if (!row) return '';
-      const values = result.columns.map((col, cIdx) => sqlLiteral(row[cIdx] ?? null, col)).join(', ');
-      return `INSERT INTO ${safeTable} (${colNames}) VALUES (${values});`;
-    })
-    .filter(Boolean)
-    .join('\n');
+
+  const statements: string[] = [];
+  let batch: string[] = [];
+
+  const flushBatch = () => {
+    if (batch.length === 0) return;
+    statements.push(`INSERT INTO ${safeTable} (${colNames}) VALUES\n  ${batch.join(',\n  ')};`);
+    batch = [];
+  };
+
+  for (const idx of rowIndices) {
+    const row = result.rows[idx];
+    if (!row) continue;
+    const values = result.columns.map((col, cIdx) => sqlLiteral(row[cIdx] ?? null, col)).join(', ');
+    batch.push(`(${values})`);
+    if (batch.length >= batchSize) {
+      flushBatch();
+    }
+  }
+  flushBatch();
+
+  return statements.length > 0 ? `${statements.join('\n')}\n` : '';
+}
+
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
 export function downloadTextFile(filename: string, content: string, mime = 'text/plain;charset=utf-8'): void {

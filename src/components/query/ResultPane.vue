@@ -20,12 +20,6 @@ import {
 import type { CellSelectionRange, LimitOption, PageSizeOption, SelectedCellRef } from '@/types/query';
 import { computeSelectionStats } from '@/utils/gridSelection';
 import { buildDisplayRowIndices } from '@/utils/gridSort';
-import {
-  downloadTextFile,
-  formatResultAsCsv,
-  formatResultAsInsertSql,
-  formatResultAsJson,
-} from '@/utils/export';
 import { useUiStore } from '@/stores/ui';
 import { useWorkspaceStore } from '@/stores/workspace';
 import VirtualDataGrid from './VirtualDataGrid.vue';
@@ -33,6 +27,7 @@ import CellInspector from './CellInspector.vue';
 import ResultPaginationBar from './ResultPaginationBar.vue';
 import ColumnJumpPopover from './ColumnJumpPopover.vue';
 import RecordVerticalView from './RecordVerticalView.vue';
+import ExportModal from './ExportModal.vue';
 
 const ui = useUiStore();
 const workspace = useWorkspaceStore();
@@ -42,8 +37,7 @@ const result = computed(() => workspace.activeResult);
 const quickSchema = computed(() => workspace.activeQuickSchema);
 
 const virtualGridRef = ref<InstanceType<typeof VirtualDataGrid> | null>(null);
-const exportOpen = ref(false);
-const exportMenuRef = ref<HTMLElement | null>(null);
+const exportModalOpen = ref(false);
 const limitMenuOpen = ref(false);
 const limitMenuRef = ref<HTMLElement | null>(null);
 const selectionRange = ref<CellSelectionRange | null>(null);
@@ -225,26 +219,7 @@ function onChangePageSize(pageSize: PageSizeOption) {
   void workspace.browseTableData(tab.value.id, { page: 1, pageSize });
 }
 
-function handleExport(format: 'csv' | 'json' | 'sql') {
-  exportOpen.value = false;
-  const res = result.value;
-  const qTab = tab.value;
-  if (!res || !qTab) return;
-  const baseName = qTab.title.replace(/\.sql$/i, '').replace(/[^\w.-]/g, '_') || 'result';
-  if (format === 'csv') {
-    downloadTextFile(`${baseName}.csv`, formatResultAsCsv(res, displayRowIndices.value), 'text/csv;charset=utf-8');
-  } else if (format === 'json') {
-    downloadTextFile(`${baseName}.json`, formatResultAsJson(res, displayRowIndices.value), 'application/json;charset=utf-8');
-  } else {
-    downloadTextFile(`${baseName}.sql`, formatResultAsInsertSql(res, displayRowIndices.value, qTab.quickSchemaTable ?? 'target_table'));
-  }
-  ui.addToast(`已导出 ${displayRowIndices.value.length} 行为 ${format.toUpperCase()}`, 'success', 1800);
-}
-
 function handleOutside(e: MouseEvent) {
-  if (exportOpen.value && exportMenuRef.value && !exportMenuRef.value.contains(e.target as Node)) {
-    exportOpen.value = false;
-  }
   if (limitMenuOpen.value && limitMenuRef.value && !limitMenuRef.value.contains(e.target as Node)) {
     limitMenuOpen.value = false;
   }
@@ -503,46 +478,17 @@ onBeforeUnmount(() => {
           </button>
         </div>
 
-        <div ref="exportMenuRef" class="relative">
-          <button
-            type="button"
-            :disabled="!result"
-            class="h-[23px] px-2 rounded-md border text-[11.5px] flex items-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] disabled:opacity-40"
-            style="background-color: var(--bg-elevated); border-color: var(--border-subtle);"
-            @click="exportOpen = !exportOpen"
-          >
-            <Download class="w-3 h-3" />
-            <span class="hidden sm:inline">导出</span>
-            <ChevronDown class="w-3 h-3 text-[var(--text-muted)]" />
-          </button>
-          <div
-            v-if="exportOpen"
-            class="absolute right-0 top-[27px] z-40 w-[148px] rounded-lg p-1 border text-[12px]"
-            style="background-color: var(--bg-surface); border-color: var(--border-strong); box-shadow: var(--shadow-popover);"
-          >
-            <button
-              type="button"
-              class="w-full text-left px-2.5 py-1.5 rounded-md hover:bg-[var(--bg-hover)] text-[var(--text-primary)]"
-              @click="handleExport('csv')"
-            >
-              导出为 CSV
-            </button>
-            <button
-              type="button"
-              class="w-full text-left px-2.5 py-1.5 rounded-md hover:bg-[var(--bg-hover)] text-[var(--text-primary)]"
-              @click="handleExport('json')"
-            >
-              导出为 JSON
-            </button>
-            <button
-              type="button"
-              class="w-full text-left px-2.5 py-1.5 rounded-md hover:bg-[var(--bg-hover)] text-[var(--text-primary)]"
-              @click="handleExport('sql')"
-            >
-              导出 INSERT SQL
-            </button>
-          </div>
-        </div>
+        <button
+          type="button"
+          :disabled="!result"
+          class="h-[23px] px-2 rounded-md border text-[11.5px] flex items-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] disabled:opacity-40"
+          style="background-color: var(--bg-elevated); border-color: var(--border-subtle);"
+          title="导出当前结果集或全量流式直出到磁盘"
+          @click="exportModalOpen = true"
+        >
+          <Download class="w-3 h-3" />
+          <span class="hidden sm:inline">导出</span>
+        </button>
 
         <!-- Maximize / Restore Result Area -->
         <button
@@ -758,5 +704,14 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </div>
+
+    <ExportModal
+      v-if="result"
+      :open="exportModalOpen"
+      :tab="tab"
+      :result="result"
+      :display-row-indices="displayRowIndices"
+      @close="exportModalOpen = false"
+    />
   </div>
 </template>

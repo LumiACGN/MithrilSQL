@@ -4,14 +4,17 @@ pub mod guard;
 pub mod limit;
 pub mod mysql;
 
+use std::sync::{Arc, Mutex};
+
 use async_trait::async_trait;
 use tokio_util::sync::CancellationToken;
 
 use crate::error::AppResult;
+use crate::export::ExportSink;
 use crate::models::{
     BrowseTableRequest, ConnectionTestResult, DatabaseInfo, EstimateTableRowsRequest,
-    ExecuteQueryRequest, QueryResult, SchemaCacheSnapshot, TableBrowseResult, TableInfo,
-    TableRowCountResult, TableSchema,
+    ExecuteQueryRequest, ExportSource, QueryResult, SchemaCacheSnapshot, TableBrowseResult,
+    TableInfo, TableRowCountResult, TableSchema,
 };
 
 pub use clickhouse::ClickHouseEngine;
@@ -45,6 +48,13 @@ pub trait DatabaseEngine: Send + Sync {
         &self,
         req: &EstimateTableRowsRequest,
     ) -> AppResult<TableRowCountResult>;
+    async fn export_stream(
+        &self,
+        export_id: &str,
+        source: &ExportSource,
+        sink: Arc<Mutex<ExportSink>>,
+        cancel_token: CancellationToken,
+    ) -> AppResult<()>;
     async fn cancel_query(&self, query_id: &str) -> AppResult<()>;
     async fn disconnect(&self) -> AppResult<()>;
 }
