@@ -52,15 +52,19 @@
   - **0ms 本地 Schema 自动补全**：表/字段元数据异步缓存至本地 SQLite，输入表别名 `a.` 即可秒级补全列、类型与注释。
   - **本地 `.sql` 脚本树**：直接映射真实文件夹中的 `.sql` 文件，天然兼容 Git 同步；支持新建、内联重命名、删除与连接绑定持久化。
   - **内置纯 Rust SSH 隧道**：基于 `russh` 支持跳板机 **私钥（含 `~` 展开与 Passphrase）/ 密码** 端口转发，内置 **`~/.ssh/known_hosts` + TOFU SHA-256 主机公钥指纹校验与变更拦截**，密码与私钥口令全部存入 OS 凭据管理器（Windows Credential Manager），绝不明文落盘。
+- **秘银文本转换引擎（Mithril Transmuter）与单元格自动解析**：
+  - 内置 **17 种声明式编解码插件**（JSON/转义 JSON、严格按 UTF-8 字节长度计算的 PHP 双向序列化、ClickHouse 复合字面量、分隔符长列表、QueryString/XML、10/13/16/19 位时间戳、整型 IPv4、位掩码/字节、JWT、Base64/URL/Unicode/HTML 实体、Hex/Binary UUID、Gzip/Zlib、SQL `IN` 列表、MD5/SHA-1/SHA-256 摘要）。
+  - 结果集右侧抽屉支持**零点击自动识别**与**剥洋葱式多层链式解码**（如 `RAW › Base64 › PHP › JSON`）；按 `Ctrl+Shift+T` 呼出独立转换工作台，实时转换并支持 `⇄` 双向互换。
+  - **100% 纯内存阅后即焚**（零落盘、零日志泄露、关闭即销毁 CodeMirror 6 实例与缓冲区），Gzip/Zlib 解压内置 **`10 MB` 流式上限防炸弹保护**，超大文本（> 256 KB）与二进制运算自动卸载至 Rust 后台线程。
 
 ## 下载与使用（Windows）
 
-前往 [GitHub Releases](https://github.com/LumiACGN/MithrilSQL/releases) 下载最新 **`v0.2.2`** 版本：
+前往 [GitHub Releases](https://github.com/LumiACGN/MithrilSQL/releases) 下载最新 **`v0.3.0`** 版本：
 
 | 安装包 | 说明 | 适用场景 |
 |---|---|---|
-| `MithrilSQL_0.2.2_x64-setup.exe` | NSIS 安装版（**当前用户模式，无需管理员权限**，自动检测 WebView2） | 日常长期使用、开始菜单快捷方式 |
-| `MithrilSQL_0.2.2_windows_x64_portable.zip` | 绿色免安装版，解压即运行单个 `mithrilsql.exe` | U 盘随身携带、临时环境、免安装 |
+| `MithrilSQL_0.3.0_x64-setup.exe` | NSIS 安装版（**当前用户模式，无需管理员权限**，自动检测 WebView2） | 日常长期使用、开始菜单快捷方式 |
+| `MithrilSQL_0.3.0_windows_x64_portable.zip` | 绿色免安装版，解压即运行单个 `mithrilsql.exe` | U 盘随身携带、临时环境、免安装 |
 
 ### 重要提示
 - **环境依赖**：仅依赖 Windows 10 / 11 系统内置的 **Microsoft Edge WebView2 Runtime**，无需安装 Java、Node.js 或 Rust。
@@ -78,6 +82,7 @@
 | `Ctrl + T` | 基于当前连接新建查询标签页 |
 | `Ctrl + W` | 关闭当前标签页并立即回收结果集内存 |
 | `Ctrl + S` | 保存当前绑定的本地 `.sql` 脚本文件 |
+| `Ctrl + Shift + T` | 打开 / 关闭独立文本转换工作台（Mithril Transmuter，关闭即清空内存） |
 | `Ctrl + B` | 折叠 / 展开左侧边栏 |
 | `Esc` | 查询中立即中止并发送 `KILL QUERY`；空闲时关闭弹窗或单元格检视面板 |
 

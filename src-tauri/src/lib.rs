@@ -1,3 +1,4 @@
+pub mod codecs;
 pub mod commands;
 pub mod engines;
 pub mod error;
@@ -93,6 +94,8 @@ pub fn run() {
             commands::system::list_query_history,
             commands::system::clear_query_history,
             commands::system::get_process_memory_mb,
+            // Mithril Transmuter Codec Engine
+            commands::codec::codec_transform,
         ])
         .build(tauri::generate_context!())
         .expect("error while building MithrilSQL");

@@ -2699,18 +2699,24 @@ dependencies = [
 
 [[package]]
 name = "mithrilsql"
-version = "0.2.2"
+version = "0.3.0"
 dependencies = [
  "async-trait",
+ "base64 0.22.1",
  "chrono",
+ "flate2",
  "futures-util",
+ "hex",
  "keyring",
+ "md5",
  "mysql_async",
  "reqwest 0.12.28",
  "rusqlite",
  "russh",
  "serde",
  "serde_json",
+ "sha1 0.10.7",
+ "sha2 0.10.9",
  "sysinfo",
  "tauri",
  "tauri-build",

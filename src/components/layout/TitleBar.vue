@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import {
+  ArrowLeftRight,
   Check,
   Copy,
   Minus,
@@ -13,9 +14,11 @@ import {
   X,
 } from 'lucide-vue-next';
 import { isTauriRuntime } from '@/api/tauri';
+import { useTransmuterStore } from '@/stores/transmuter';
 import { useUiStore, type ThemeMode } from '@/stores/ui';
 
 const ui = useUiStore();
+const transmuter = useTransmuterStore();
 const appVersion = __APP_VERSION__;
 const isMaximized = ref(false);
 const themeMenuOpen = ref(false);
@@ -180,8 +183,19 @@ onBeforeUnmount(() => {
       </kbd>
     </button>
 
-    <!-- Right: Three-Theme Popover Switcher + Window Controls -->
+    <!-- Right: Transmuter Entry + Three-Theme Popover Switcher + Window Controls -->
     <div class="flex items-center gap-0.5">
+      <button
+        type="button"
+        title="秘银文本转换工作台 (Ctrl+Shift+T)"
+        class="h-[24px] px-2 mr-0.5 rounded-md border flex items-center gap-1 text-[11px] font-medium transition-colors hover:border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+        style="background-color: var(--bg-elevated); border-color: var(--border-subtle);"
+        @click="transmuter.toggleTransmuter()"
+      >
+        <ArrowLeftRight class="w-3 h-3 shrink-0" style="color: var(--accent);" :stroke-width="2" />
+        <span class="hidden lg:inline text-[10.5px]">转换</span>
+      </button>
+
       <div ref="themeMenuRef" class="relative mr-1">
         <button
           type="button"

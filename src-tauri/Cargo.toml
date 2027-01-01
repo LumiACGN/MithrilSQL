@@ -1,6 +1,6 @@
 [package]
 name = "mithrilsql"
-version = "0.2.2"
+version = "0.3.0"
 description = "Ultra-lightweight MySQL & ClickHouse desktop SQL client"
 edition = "2021"
 rust-version = "1.77"
@@ -40,6 +40,14 @@ keyring = { version = "3", features = ["windows-native", "apple-native", "sync-s
 
 # Minimal RSS process memory reporting
 sysinfo = { version = "0.33", default-features = false, features = ["system"] }
+
+# Codec / Transmuter (already present transitively in Cargo.lock — near-zero binary delta)
+flate2 = "1.2"
+base64 = "0.22"
+hex = "0.4"
+md5 = "0.8"
+sha1 = "0.10"
+sha2 = "0.10"
 
 [profile.release]
 panic = "abort"

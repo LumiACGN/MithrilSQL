@@ -1,14 +1,16 @@
 import { onBeforeUnmount, onMounted } from 'vue';
+import { useTransmuterStore } from '@/stores/transmuter';
 import { useUiStore } from '@/stores/ui';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { extractStatementAtCursor } from '@/utils/sqlStatement';
 
 /**
  * Single centralized global keyboard shortcut handler.
- * Priority for Esc: cancel active query -> confirm dialog -> palette -> history -> modal -> cell inspector.
+ * Priority for Esc: cancel active query -> confirm dialog -> palette -> transmuter -> history -> modal -> cell inspector.
  */
 export function useShortcuts() {
   const ui = useUiStore();
+  const transmuter = useTransmuterStore();
   const workspace = useWorkspaceStore();
 
   function onKeyDown(e: KeyboardEvent) {
@@ -33,7 +35,13 @@ export function useShortcuts() {
       return;
     }
 
-    if (mod && key === 't') {
+    if (mod && e.shiftKey && key === 't') {
+      e.preventDefault();
+      transmuter.toggleTransmuter();
+      return;
+    }
+
+    if (mod && !e.shiftKey && key === 't') {
       e.preventDefault();
       workspace.createQueryTab();
       return;
@@ -79,6 +87,11 @@ export function useShortcuts() {
       if (ui.commandPaletteOpen) {
         e.preventDefault();
         ui.commandPaletteOpen = false;
+        return;
+      }
+      if (transmuter.open) {
+        e.preventDefault();
+        transmuter.closeTransmuter();
         return;
       }
       if (ui.historyModalOpen) {

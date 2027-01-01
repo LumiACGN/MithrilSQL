@@ -23,6 +23,7 @@ import TableSchemaView from '@/components/schema/TableSchemaView.vue';
 import CommandPalette from '@/components/overlays/CommandPalette.vue';
 import HistoryModal from '@/components/overlays/HistoryModal.vue';
 import ConnectionModal from '@/components/overlays/ConnectionModal.vue';
+import TransmuterModal from '@/components/overlays/TransmuterModal.vue';
 import ConfirmDialog from '@/components/overlays/ConfirmDialog.vue';
 import ToastContainer from '@/components/overlays/ToastContainer.vue';
 
@@ -205,6 +206,7 @@ onBeforeUnmount(() => {
     <!-- 4. Global Overlays -->
     <CommandPalette />
     <HistoryModal @insert-sql="(sql) => sqlEditorRef?.insertText(sql)" />
+    <TransmuterModal />
     <ConnectionModal />
     <ConfirmDialog />
     <ToastContainer />

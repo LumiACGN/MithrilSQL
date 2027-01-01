@@ -19,6 +19,7 @@ import { apiDisconnectAllConnections, apiListQueryHistory } from '@/api/tauri';
 import { getAllCachedTables, schemaIndexVersion } from '@/composables/useSchemaIndex';
 import { useConnectionsStore } from '@/stores/connections';
 import { useScriptsStore } from '@/stores/scripts';
+import { useTransmuterStore } from '@/stores/transmuter';
 import { useUiStore } from '@/stores/ui';
 import { useWorkspaceStore } from '@/stores/workspace';
 
@@ -42,6 +43,7 @@ interface ScoredItem {
 const ui = useUiStore();
 const connStore = useConnectionsStore();
 const scriptsStore = useScriptsStore();
+const transmuter = useTransmuterStore();
 const workspace = useWorkspaceStore();
 
 const inputRef = ref<HTMLInputElement | null>(null);
@@ -113,6 +115,16 @@ const allItems = computed<PaletteItem[]>(() => {
       hint: 'Ctrl+H',
       action: () => {
         ui.historyModalOpen = true;
+      },
+    },
+    {
+      id: 'cmd-transmuter',
+      group: 'command',
+      groupLabel: '命令',
+      label: '打开文本转换工作台 (Mithril Transmuter)',
+      hint: 'Ctrl+Shift+T',
+      action: () => {
+        transmuter.openTransmuter();
       },
     },
     {
